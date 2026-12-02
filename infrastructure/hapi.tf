@@ -2,6 +2,29 @@ resource "azurerm_container_app_environment" "env" {
   name                = "cae-app-salud"
   location            = azurerm_resource_group.app-salud-cc.location
   resource_group_name = azurerm_resource_group.app-salud-cc.name
+
+  # Perfil Consumption explicito: entorno estandar (sin el, Azure lo creo en modo Express,
+  # que no admite Key Vault, volumenes de secretos ni reglas de escala por cola)
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
+}
+
+# Azure crea el entorno en modo Express si la peticion no indica el modo (azurerm no lo envia).
+# Express no admite Key Vault, volumenes de secretos, ingress TCP ni reglas de escala por cola.
+# Este PATCH lo convierte a estandar (WorkloadProfiles) en el mismo sitio, sin recrearlo.
+# Si algun dia hay que reenviarlo: terraform apply -replace=azapi_resource_action.env_estandar
+resource "azapi_resource_action" "env_estandar" {
+  type        = "Microsoft.App/managedEnvironments@2025-10-02-preview"
+  resource_id = azurerm_container_app_environment.env.id
+  method      = "PATCH"
+
+  body = {
+    properties = {
+      environmentMode = "WorkloadProfiles"
+    }
+  }
 }
 
 resource "azurerm_container_app" "hapi" {
@@ -10,23 +33,32 @@ resource "azurerm_container_app" "hapi" {
   container_app_environment_id = azurerm_container_app_environment.env.id
   revision_mode                = "Single"
 
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+
   depends_on = [
+    azapi_resource_action.env_estandar,
+    azurerm_role_assignment.kv_apps,
     azurerm_postgresql_flexible_server_database.hapi,
     azurerm_postgresql_flexible_server_firewall_rule.azure,
   ]
 
   secret {
-    name  = "db-password"
-    value = var.db_password
+    name                = "db-password"
+    key_vault_secret_id = azurerm_key_vault_secret.db_password.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
   }
 
   template {
-    min_replicas = 0   # escala a cero: no se cobra consumo sin tráfico
+    min_replicas = 0 # escala a cero: no se cobra consumo sin tráfico
     max_replicas = 1
 
     container {
       name   = "hapi"
-      image  = "hapiproject/hapi:latest"   # luego fija una versión
+      image  = "hapiproject/hapi:latest" # luego fija una versión
       cpu    = 1.0
       memory = "2Gi"
 

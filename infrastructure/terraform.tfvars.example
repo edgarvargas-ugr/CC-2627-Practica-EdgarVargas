@@ -1,0 +1,21 @@
+# Copia este archivo como terraform.tfvars y ajusta los valores
+# (terraform.tfvars NO se sube al repositorio).
+
+# --- Base de datos ---
+db_password = "cambia-esta-contrasena"
+
+# --- Clave maestra de las Azure Functions (header x-functions-key) ---
+functions_master_key = "cambia-esta-clave-larga-y-aleatoria"
+
+# --- APIM ---
+apim_publisher_name  = "Tu Nombre"
+apim_publisher_email = "tu-correo@ejemplo.com"
+
+# --- servicio-alertas: SMTP de Gmail (contraseña de aplicación de 16 letras) ---
+smtp_host     = "smtp.gmail.com"
+smtp_port     = "587"
+smtp_user     = "tu-cuenta@gmail.com"
+smtp_password = "contrasena-de-aplicacion"
+
+# --- Imágenes en GHCR ---
+image_tag = "latest"

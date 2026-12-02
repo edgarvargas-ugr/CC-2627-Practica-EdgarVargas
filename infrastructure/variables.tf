@@ -10,8 +10,74 @@ variable "resource_group_name_prefix" {
   description = "Prefix of the resource group name that's combined with a random ID so name is unique in your Azure subscription."
 }
 
+# --- Sin default: los valores van en terraform.tfvars (no se sube al repositorio) ---
+
 variable "db_password" {
-  type      = string
-  sensitive = true
-   default   = "Password-Admin1"
+  type        = string
+  sensitive   = true
+  description = "Contrasena del administrador de PostgreSQL."
+}
+
+variable "functions_master_key" {
+  type        = string
+  sensitive   = true
+  description = "Clave maestra de las Azure Functions (x-functions-key)."
+}
+
+variable "smtp_user" {
+  type        = string
+  description = "Usuario SMTP de servicio-alertas."
+}
+
+variable "smtp_password" {
+  type        = string
+  sensitive   = true
+  description = "Contrasena SMTP de servicio-alertas."
+}
+
+variable "apim_publisher_name" {
+  type        = string
+  description = "Nombre del publicador del APIM."
+}
+
+variable "apim_publisher_email" {
+  type        = string
+  description = "Email del publicador del APIM."
+}
+
+# --- Con default: no son secretos ---
+
+variable "smtp_host" {
+  type    = string
+  default = "smtp.gmail.com"
+}
+
+variable "smtp_port" {
+  type    = string
+  default = "587"
+}
+
+variable "image_tag" {
+  type        = string
+  default     = "latest"
+  description = "Etiqueta de las imagenes en GHCR."
+}
+
+
+variable "apim_location" {
+  type        = string
+  default     = "polandcentral"
+  description = "Region del APIM. La suscripcion solo permite: switzerlandnorth, austriaeast, belgiumcentral, polandcentral, denmarkeast."
+}
+
+variable "apim_sku" {
+  type        = string
+  default     = "Developer_1"
+  description = "SKU del APIM. Consumption_0 no se puede crear en las regiones permitidas (sin capacidad). Developer_1 (~50 USD/mes) existe en polandcentral."
+}
+
+variable "pg_zone" {
+  type        = string
+  default     = null
+  description = "Zona de disponibilidad de PostgreSQL (1, 2 o 3). null deja que Azure elija; cambiala si da CapacityNotAvailable."
 }
