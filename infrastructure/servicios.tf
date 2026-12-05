@@ -19,6 +19,7 @@ resource "azurerm_container_app" "gestion" {
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
   container_app_environment_id = azurerm_container_app_environment.env.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
 
   identity {
     type         = "UserAssigned"
@@ -80,6 +81,7 @@ resource "azurerm_container_app" "ingesta" {
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
   container_app_environment_id = azurerm_container_app_environment.env.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
 
   identity {
     type         = "UserAssigned"
@@ -186,6 +188,7 @@ resource "azurerm_container_app" "evaluacion" {
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
   container_app_environment_id = azurerm_container_app_environment.env.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
 
   identity {
     type         = "UserAssigned"
@@ -266,6 +269,7 @@ resource "azurerm_container_app" "alertas" {
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
   container_app_environment_id = azurerm_container_app_environment.env.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
 
   identity {
     type         = "UserAssigned"

@@ -3,6 +3,19 @@ resource "azurerm_container_app_environment" "env" {
   location            = azurerm_resource_group.app-salud-cc.location
   resource_group_name = azurerm_resource_group.app-salud-cc.name
 
+  # Integracion con la VNet (subred snet-apps). Entorno externo: las apps con
+  # ingress externo se siguen publicando por la IP publica del entorno.
+  infrastructure_subnet_id       = azurerm_subnet.apps.id
+  internal_load_balancer_enabled = false
+  # Grupo de recursos que Azure crea para la infraestructura del entorno; se fija
+  # para que no aparezca como diferencia en cada plan.
+  infrastructure_resource_group_name = "rg-app-salud-cae-infra"
+
+  depends_on = [
+    azurerm_subnet_network_security_group_association.apps,
+    azurerm_subnet_route_table_association.apps,
+  ]
+
   # Perfil Consumption explicito: entorno estandar (sin el, Azure lo creo en modo Express,
   # que no admite Key Vault, volumenes de secretos ni reglas de escala por cola)
   workload_profile {
@@ -32,6 +45,7 @@ resource "azurerm_container_app" "hapi" {
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
   container_app_environment_id = azurerm_container_app_environment.env.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
 
   identity {
     type         = "UserAssigned"
@@ -43,7 +57,6 @@ resource "azurerm_container_app" "hapi" {
     azapi_resource_action.env_estandar,
     azurerm_role_assignment.kv_apps,
     azurerm_postgresql_flexible_server_database.hapi,
-    azurerm_postgresql_flexible_server_firewall_rule.azure,
   ]
 
   secret {

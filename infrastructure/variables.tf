@@ -81,3 +81,23 @@ variable "pg_zone" {
   default     = null
   description = "Zona de disponibilidad de PostgreSQL (1, 2 o 3). null deja que Azure elija; cambiala si da CapacityNotAvailable."
 }
+
+# --- Red ---
+
+variable "vnet_address_space" {
+  type        = string
+  default     = "10.10.0.0/16"
+  description = "Espacio de direcciones de la VNet vnet-app-salud."
+}
+
+variable "subnet_apps_prefix" {
+  type        = string
+  default     = "10.10.0.0/23"
+  description = "Subred publica del entorno de Container Apps (minimo /27; no se puede cambiar tras crear el entorno)."
+}
+
+variable "subnet_postgres_prefix" {
+  type        = string
+  default     = "10.10.2.0/28"
+  description = "Subred privada delegada a PostgreSQL Flexible Server (minimo /28)."
+}

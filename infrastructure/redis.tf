@@ -7,6 +7,7 @@ resource "azurerm_container_app" "redis" {
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
   container_app_environment_id = azurerm_container_app_environment.env.id
   revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
 
   depends_on = [azapi_resource_action.env_estandar]
 

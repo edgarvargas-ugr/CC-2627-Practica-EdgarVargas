@@ -34,3 +34,20 @@ output "eventhub_send_connection_string" {
   value     = azurerm_eventhub_authorization_rule.dispositivo.primary_connection_string
   sensitive = true
 }
+
+
+output "vnet_name" {
+  value = azurerm_virtual_network.vnet.name
+}
+
+output "subnet_apps_id" {
+  value = azurerm_subnet.apps.id
+}
+
+output "subnet_postgres_id" {
+  value = azurerm_subnet.postgres.id
+}
+
+output "postgres_fqdn" {
+  value = azurerm_postgresql_flexible_server.pg.fqdn
+}

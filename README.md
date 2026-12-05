@@ -147,4 +147,12 @@ POST /api/v1/measurements
 - **Historias de usuario:** registradas como Issues con la etiqueta `user-story`, criterios de aceptación y checklist técnico.
 - **Plantillas:** `.github/ISSUE_TEMPLATE/user_story.md` y `.github/PULL_REQUEST_TEMPLATE.md`.
 
+## 7. Infraestructura en Azure (Hito 3)
+
+La infraestructura se aprovisiona con Terraform en Azure (`polandcentral`): VNet con subred pública para Azure Container Apps y subred privada para PostgreSQL Flexible Server, NSGs con mínimo privilegio, tablas de rutas, API Management, Event Hubs, Key Vault y Storage.
+
+![Arquitectura Azure](docs/img/arquitectura-azure.png)
+
+El detalle de la arquitectura, la capa de red, la gestión de secretos, el experimento del patrón Reconciler (drift → `plan` → `apply`) y la destrucción de la infraestructura está en [`infrastructure/README.md`](infrastructure/README.md).
+
 ---
