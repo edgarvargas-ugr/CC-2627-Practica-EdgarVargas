@@ -1,0 +1,356 @@
+locals {
+  imagen_base = "ghcr.io/edgarvargas-ugr/cc-2627-practica-edgarvargas"
+  fhir_url    = "https://${azurerm_container_app.hapi.ingress[0].fqdn}/fhir"
+
+  # host.json de secretos de las Functions (equivale al "configs" del docker compose)
+  functions_host_secrets = jsonencode({
+    masterKey    = { name = "master", value = var.functions_master_key, encrypted = false }
+    functionKeys = []
+    systemKeys   = []
+  })
+
+  # Redis interno del entorno (Container App "redis"), sin TLS ni clave
+  redis_connection = "${azurerm_container_app.redis.name}:6379"
+}
+
+# ---------------- gestion-pacientes (HTTP) ----------------
+resource "azurerm_container_app" "gestion" {
+  name                         = "servicio-gestion-pacientes"
+  resource_group_name          = azurerm_resource_group.app-salud-cc.name
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+  depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps]
+
+  secret {
+    name  = "host-json"
+    value = local.functions_host_secrets
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 1
+
+    volume {
+      name         = "functions-secrets"
+      storage_type = "Secret"
+    }
+
+    container {
+      name   = "gestion"
+      image  = "${local.imagen_base}/servicio-gestion-pacientes:${var.image_tag}"
+      cpu    = 0.5
+      memory = "1Gi"
+
+      env {
+        name  = "FHIR_BASE_URL"
+        value = local.fhir_url
+      }
+      env {
+        name  = "AzureWebJobsSecretStorageType"
+        value = "Files"
+      }
+
+      volume_mounts {
+        name     = "functions-secrets"
+        path     = "/azure-functions-host/Secrets/host.json"
+        sub_path = "host-json"
+      }
+    }
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+}
+
+# ---------------- ingesta-mediciones (HTTP + cola) ----------------
+resource "azurerm_container_app" "ingesta" {
+  name                         = "servicio-ingesta-mediciones"
+  resource_group_name          = azurerm_resource_group.app-salud-cc.name
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+
+  depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps, azurerm_storage_queue.mediciones_ingestadas]
+
+  secret {
+    name  = "host-json"
+    value = local.functions_host_secrets
+  }
+  secret {
+    name                = "storage-conn"
+    key_vault_secret_id = azurerm_key_vault_secret.storage_conn.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+  secret {
+    name                = "eventhub-conn"
+    key_vault_secret_id = azurerm_key_vault_secret.eventhub_listen.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 1
+
+    volume {
+      name         = "functions-secrets"
+      storage_type = "Secret"
+    }
+
+    container {
+      name   = "ingesta"
+      image  = "${local.imagen_base}/servicio-ingesta-mediciones:${var.image_tag}"
+      cpu    = 0.5
+      memory = "1Gi"
+
+      env {
+        name  = "FHIR_BASE_URL"
+        value = local.fhir_url
+      }
+      env {
+        name        = "AzureWebJobsStorage"
+        secret_name = "storage-conn"
+      }
+      env {
+        name        = "EventHubConnection"
+        secret_name = "eventhub-conn"
+      }
+      env {
+        name  = "AzureWebJobsSecretStorageType"
+        value = "Files"
+      }
+
+      volume_mounts {
+        name     = "functions-secrets"
+        path     = "/azure-functions-host/Secrets/host.json"
+        sub_path = "host-json"
+      }
+    }
+
+    # Al definir una regla propia se pierde la de HTTP por defecto: se declara de nuevo
+    http_scale_rule {
+      name                = "http"
+      concurrent_requests = "10"
+    }
+
+    # Despierta la app cuando hay eventos sin procesar en el Event Hub
+    custom_scale_rule {
+      name             = "eventhub-mediciones"
+      custom_rule_type = "azure-eventhub"
+      metadata = {
+        consumerGroup             = "$Default"
+        unprocessedEventThreshold = "1"
+        blobContainer             = "azure-webjobs-eventhub"
+        checkpointStrategy        = "azureFunction"
+      }
+      authentication {
+        secret_name       = "eventhub-conn"
+        trigger_parameter = "connection"
+      }
+      authentication {
+        secret_name       = "storage-conn"
+        trigger_parameter = "storageConnection"
+      }
+    }
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+  }
+}
+
+# ---------------- evaluacion-mediciones (cola, sin ingress) ----------------
+resource "azurerm_container_app" "evaluacion" {
+  name                         = "servicio-evaluacion-mediciones"
+  resource_group_name          = azurerm_resource_group.app-salud-cc.name
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+
+  depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps, azurerm_storage_queue.mediciones_ingestadas, azurerm_storage_queue.alertar]
+
+  secret {
+    name                = "storage-conn"
+    key_vault_secret_id = azurerm_key_vault_secret.storage_conn.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+  secret {
+    name                = "functions-key"
+    key_vault_secret_id = azurerm_key_vault_secret.functions_key.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+  secret {
+    name                = "redis-conn"
+    key_vault_secret_id = azurerm_key_vault_secret.redis_conn.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 1
+
+    container {
+      name   = "evaluacion"
+      image  = "${local.imagen_base}/servicio-evaluacion-mediciones:${var.image_tag}"
+      cpu    = 0.5
+      memory = "1Gi"
+
+      env {
+        name        = "AzureWebJobsStorage"
+        secret_name = "storage-conn"
+      }
+      env {
+        name  = "SERVICIO_GESTION_PACIENTES"
+        value = "https://${azurerm_container_app.gestion.ingress[0].fqdn}/api/v1/"
+      }
+      env {
+        name        = "PACIENTES_FUNCTIONS_KEY"
+        secret_name = "functions-key"
+      }
+      env {
+        name        = "REDIS_CONNECTION"
+        secret_name = "redis-conn"
+      }
+      env {
+        name  = "AzureWebJobsSecretStorageType"
+        value = "Files"
+      }
+    }
+
+    # Escala segun los mensajes de la cola (una Function sin HTTP quedaria dormida)
+    custom_scale_rule {
+      name             = "cola-mediciones"
+      custom_rule_type = "azure-queue"
+      metadata = {
+        queueName   = azurerm_storage_queue.mediciones_ingestadas.name
+        queueLength = "1"
+        accountName = azurerm_storage_account.st.name
+      }
+      authentication {
+        secret_name       = "storage-conn"
+        trigger_parameter = "connection"
+      }
+    }
+  }
+}
+
+# ---------------- alertas (cola + SMTP, sin ingress) ----------------
+resource "azurerm_container_app" "alertas" {
+  name                         = "servicio-alertas"
+  resource_group_name          = azurerm_resource_group.app-salud-cc.name
+  container_app_environment_id = azurerm_container_app_environment.env.id
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption" # Azure lo asigna; declararlo evita una diferencia en cada plan
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.apps.id]
+  }
+
+
+  depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps, azurerm_storage_queue.alertar]
+
+  secret {
+    name                = "storage-conn"
+    key_vault_secret_id = azurerm_key_vault_secret.storage_conn.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+  secret {
+    name                = "functions-key"
+    key_vault_secret_id = azurerm_key_vault_secret.functions_key.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+  secret {
+    name                = "smtp-password"
+    key_vault_secret_id = azurerm_key_vault_secret.smtp_password.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+
+  template {
+    min_replicas = 0
+    max_replicas = 1
+
+    container {
+      name   = "alertas"
+      image  = "${local.imagen_base}/servicio-alertas:${var.image_tag}"
+      cpu    = 0.5
+      memory = "1Gi"
+
+      env {
+        name        = "AzureWebJobsStorage"
+        secret_name = "storage-conn"
+      }
+      env {
+        name  = "SERVICIO_GESTION_PACIENTES"
+        value = "https://${azurerm_container_app.gestion.ingress[0].fqdn}/api/v1/"
+      }
+      env {
+        name        = "PACIENTES_FUNCTIONS_KEY"
+        secret_name = "functions-key"
+      }
+      env {
+        name  = "SMTP_HOST"
+        value = var.smtp_host
+      }
+      env {
+        name  = "SMTP_PORT"
+        value = var.smtp_port
+      }
+      env {
+        name  = "SMTP_USER"
+        value = var.smtp_user
+      }
+      env {
+        name        = "SMTP_PASSWORD"
+        secret_name = "smtp-password"
+      }
+      env {
+        name  = "AzureWebJobsSecretStorageType"
+        value = "Files"
+      }
+    }
+
+    custom_scale_rule {
+      name             = "cola-alertas"
+      custom_rule_type = "azure-queue"
+      metadata = {
+        queueName   = azurerm_storage_queue.alertar.name
+        queueLength = "1"
+        accountName = azurerm_storage_account.st.name
+      }
+      authentication {
+        secret_name       = "storage-conn"
+        trigger_parameter = "connection"
+      }
+    }
+  }
+}
