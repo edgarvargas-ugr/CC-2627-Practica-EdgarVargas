@@ -1,0 +1,594 @@
+name: CD
+
+# Despliegue continuo: infraestructura (Terraform) + imágenes de GHCR en Azure Container Apps.
+#
+# Cuándo se ejecuta:
+#   - Automático: al terminar con éxito el workflow "CI" por un push a main, SOLO si la variable
+#     del repositorio CD_AUTOMATICO vale "true". Si no, el run aparece como omitido.
+#   - Manual: Actions → CD → Run workflow (eligiendo la rama y opcionalmente una etiqueta).
+#
+# Pasos:
+#   1. preparar   → etiqueta sha-<commit>, comprueba que las 4 imágenes existen en GHCR.
+#                   Si falla aquí no se ha tocado nada en Azure (no hay destroy).
+#   1b. auditoria → patrón Reconciler: terraform plan -detailed-exitcode contra la infraestructura real
+#                   (y plan -refresh-only para separar el drift externo de los cambios del código).
+#                   Si hay diferencias y CD_INFRA != "true" → BLOQUEA el despliegue. Si CD_INFRA = "true",
+#                   el paso "infra" reconcilia. También verifica que todo recurso real está en la UE (RGPD).
+#   2. infra      → solo si la variable CD_INFRA vale "true": terraform apply con el estado cifrado
+#                   de la rama "terraform-state", y sube el estado actualizado (también si falla).
+#   3. desplegar  → reemplazo inmutable: revisión nueva por servicio con la imagen sha-<commit>.
+#                   Azure mantiene la revisión anterior hasta que la nueva pasa sus probes.
+#   4. rollback   → si falló "desplegar": marca el error y devuelve a la imagen anterior los servicios
+#                   que este run cambió. La infraestructura NO se toca.
+#   5. destruir   → SOLO si falló "infra" (la infraestructura no se levantó bien): terraform destroy
+#                   y sube el estado resultante.
+#
+# Variables del repositorio (Settings → Secrets and variables → Actions → Variables):
+#   CD_AUTOMATICO (true/false), CD_INFRA (true/false), CREAR_APIM (true/false), APIM_PUBLISHER_NAME
+# Secretos del repositorio:
+#   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, TF_STATE_PASSPHRASE,
+#   DB_PASSWORD, FUNCTIONS_MASTER_KEY, SMTP_USER, SMTP_PASSWORD, APIM_PUBLISHER_EMAIL
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: "Etiqueta en GHCR (ej. sha-3f23c4b o 1.2.0). Vacío = sha-<commit> de la rama elegida"
+        required: false
+        type: string
+        default: ""
+
+# Un solo despliegue a la vez (el estado de Terraform no tiene bloqueo); no se cancela el que corre
+concurrency:
+  group: cd-produccion
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # OIDC para azure/login y Terraform (sin secretos de larga duración)
+
+env:
+  RESOURCE_GROUP: app-salud-cc
+
+jobs:
+  # ------------------------------------------------------------ 1. Preparación
+  preparar:
+    name: Preparar despliegue
+    # Manual: siempre. Automático: solo si el CI de un push a main salió bien y CD_AUTOMATICO == 'true'.
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (vars.CD_AUTOMATICO == 'true' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      registro: ${{ steps.tag.outputs.registro }}
+      infra: ${{ steps.infra.outputs.existe }}
+    steps:
+      - name: Calcular etiqueta inmutable de la imagen
+        id: tag
+        env:
+          TAG_MANUAL: ${{ inputs.image_tag }}
+          # En automático, el commit que probó el CI; en manual, el último de la rama elegida
+          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          if [ -n "$TAG_MANUAL" ]; then
+            tag="$TAG_MANUAL"
+          else
+            # Misma etiqueta que genera docker/metadata-action (type=sha,format=short) en el CI
+            tag="sha-${COMMIT::7}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "registro=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          echo "Etiqueta a desplegar: $tag"
+
+      - name: Comprobar que las imágenes existen en GHCR
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          REGISTRO: ${{ steps.tag.outputs.registro }}
+        run: |
+          for s in servicio-gestion-pacientes servicio-ingesta-mediciones servicio-evaluacion-mediciones servicio-alertas; do
+            docker manifest inspect "$REGISTRO/$s:$TAG" > /dev/null \
+              || { echo "::error::No existe $REGISTRO/$s:$TAG (¿el CI de ese commit terminó bien?)"; exit 1; }
+            echo "OK $REGISTRO/$s:$TAG"
+          done
+
+      - name: Iniciar sesión en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: ¿La infraestructura ya está aprovisionada?
+        id: infra
+        env:
+          CD_INFRA: ${{ vars.CD_INFRA }}
+        run: |
+          if [ "$(az group exists -n "$RESOURCE_GROUP")" = "true" ] \
+             && az containerapp show -g "$RESOURCE_GROUP" -n servicio-gestion-pacientes --query name -o tsv > /dev/null 2>&1; then
+            echo "existe=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "existe=false" >> "$GITHUB_OUTPUT"
+            if [ "$CD_INFRA" = "true" ]; then
+              echo "La infraestructura no existe: el paso 'infra' la creará."
+            else
+              echo "::warning::La infraestructura no está aprovisionada y CD_INFRA no es 'true': no se despliega nada."
+            fi
+          fi
+
+  # ------------------------------------ 1b. Auditoría del Reconciler (drift) y RGPD
+  auditoria:
+    name: Auditoría del Reconciler (drift) y residencia UE
+    needs: preparar
+    # Solo hay algo que auditar si la infraestructura existe
+    if: needs.preparar.outputs.infra == 'true'
+    runs-on: ubuntu-latest
+    environment: produccion
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      cambios: ${{ steps.plan.outputs.cambios }}
+      drift_externo: ${{ steps.refresh.outputs.drift }}
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_STATE_PASSPHRASE: ${{ secrets.TF_STATE_PASSPHRASE }}
+      TF_IN_AUTOMATION: "true"
+      # Mismos valores que el apply: si no, el plan vería diferencias que no son drift
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_functions_master_key: ${{ secrets.FUNCTIONS_MASTER_KEY }}
+      TF_VAR_smtp_user: ${{ secrets.SMTP_USER }}
+      TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
+      TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
+      TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
+      TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+    defaults:
+      run:
+        working-directory: infrastructure
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - name: Iniciar sesión en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Descargar y descifrar el estado (rama terraform-state)
+        run: |
+          rc=0; bash scripts/state-pull.sh || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::La infraestructura existe pero no hay estado en la rama terraform-state: no se puede auditar. Súbelo con scripts/state-push.sh."
+          fi
+          exit "$rc"
+
+      - name: terraform init
+        run: terraform init -input=false
+
+      # Observación del drift EXTERNO: cambios hechos fuera de Terraform (portal, CLI).
+      # -refresh-only compara el estado guardado con la nube, sin mirar el código.
+      - name: Drift externo (terraform plan -refresh-only -detailed-exitcode)
+        id: refresh
+        run: |
+          rc=0
+          terraform plan -refresh-only -detailed-exitcode -input=false -no-color > refresh.txt 2>&1 || rc=$?
+          cat refresh.txt
+          case "$rc" in
+            0) echo "drift=false" >> "$GITHUB_OUTPUT" ;;
+            2) echo "drift=true"  >> "$GITHUB_OUTPUT"
+               echo "::warning::Drift externo: la infraestructura fue modificada fuera de Terraform." ;;
+            *) echo "::error::terraform plan -refresh-only falló"; exit 1 ;;
+          esac
+
+      # Auditoría del Reconciler: estado deseado (código) frente a estado observado (nube).
+      # Códigos de salida: 0 = sin diferencias, 1 = error, 2 = hay diferencias.
+      - name: Auditoría (terraform plan -detailed-exitcode)
+        id: plan
+        run: |
+          rc=0
+          terraform plan -detailed-exitcode -input=false -no-color > plan.txt 2>&1 || rc=$?
+          cat plan.txt
+          case "$rc" in
+            0) echo "cambios=false" >> "$GITHUB_OUTPUT" ;;
+            2) echo "cambios=true"  >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::terraform plan falló (código $rc)"; exit 1 ;;
+          esac
+          {
+            echo "## Auditoría del Reconciler"
+            echo "| Comprobación | Resultado |"
+            echo "|---|---|"
+            echo "| \`terraform plan -refresh-only -detailed-exitcode\` (drift externo) | ${{ steps.refresh.outputs.drift == 'true' && '⚠️ hay drift' || '✅ sin drift' }} |"
+            echo "| \`terraform plan -detailed-exitcode\` (código vs. nube) | código $rc: $([ "$rc" = 0 ] && echo '✅ sin diferencias' || echo '⚠️ hay diferencias') |"
+            if [ "$rc" = 2 ]; then
+              echo ""
+              echo "**Recursos con diferencias:**"
+              echo '```text'
+              grep -E '^  # |^Plan:' plan.txt || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Con CD_INFRA = true el paso "infra" reconcilia (terraform apply); si no, se bloquea el despliegue
+      - name: Decisión
+        env:
+          CAMBIOS: ${{ steps.plan.outputs.cambios }}
+          CD_INFRA: ${{ vars.CD_INFRA }}
+        run: |
+          if [ "$CAMBIOS" != "true" ]; then
+            echo "OK: la infraestructura coincide con el código. Se puede desplegar."
+          elif [ "$CD_INFRA" = "true" ]; then
+            echo "::warning::Hay diferencias con el código: el paso 'infra' las reconciliará con terraform apply antes de desplegar."
+          else
+            echo "::error::La infraestructura no coincide con el código y CD_INFRA no es 'true'. Se bloquea el despliegue: reconcilia con terraform apply o activa CD_INFRA."
+            exit 1
+          fi
+
+      # RGPD: comprobación sobre los recursos REALES (no solo sobre el código)
+      - name: Residencia de los datos en la UE (RGPD)
+        if: always() # se reporta aunque la auditoría de drift haya bloqueado el despliegue
+        run: |
+          ue="westeurope northeurope francecentral francesouth germanywestcentral germanynorth swedencentral swedensouth polandcentral italynorth spaincentral austriaeast belgiumcentral denmarkeast"
+          fuera=0
+          {
+            echo "## Residencia de los datos (RGPD)"
+            echo "| Recurso | Tipo | Región | ¿UE? |"
+            echo "|---|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for rg in "$RESOURCE_GROUP" rg-app-salud-cae-infra; do
+            az resource list -g "$rg" --query "[].[name, type, location]" -o tsv 2>/dev/null || true
+          done > recursos.tsv
+          while IFS=$'\t' read -r nombre tipo region; do
+            region=$(echo "$region" | tr -d ' ' | tr 'A-Z' 'a-z')
+            if [ "$region" = "global" ]; then
+              estado="✅ global (sin datos, ej. zona DNS privada)"
+            elif echo " $ue " | grep -q " $region "; then
+              estado="✅"
+            else
+              estado="❌ FUERA DE LA UE"; fuera=1
+              echo "::error::$nombre ($tipo) está en $region, fuera de la UE"
+            fi
+            echo "| $nombre | $tipo | $region | $estado |" >> "$GITHUB_STEP_SUMMARY"
+          done < recursos.tsv
+          echo "Recursos revisados: $(wc -l < recursos.tsv)"
+          exit "$fuera"
+
+  # ---------------------------------------------- 2. Infraestructura (Terraform)
+  infra:
+    name: Infraestructura (terraform apply)
+    needs: [preparar, auditoria]
+    # La auditoría se omite si la infraestructura no existe todavía (no hay nada que auditar)
+    if: >
+      always() && needs.preparar.result == 'success' && vars.CD_INFRA == 'true' &&
+      (needs.auditoria.result == 'success' || needs.auditoria.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment: produccion
+    timeout-minutes: 120 # crear el APIM tarda ~40 min
+    permissions:
+      contents: write # subir el estado cifrado a la rama terraform-state
+      id-token: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_STATE_PASSPHRASE: ${{ secrets.TF_STATE_PASSPHRASE }}
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_functions_master_key: ${{ secrets.FUNCTIONS_MASTER_KEY }}
+      TF_VAR_smtp_user: ${{ secrets.SMTP_USER }}
+      TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
+      TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
+      TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
+      TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+      # Solo se usa al CREAR las apps; si ya existen, la imagen la cambia el paso "desplegar"
+      TF_VAR_image_tag: ${{ needs.preparar.outputs.tag }}
+    defaults:
+      run:
+        working-directory: infrastructure
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - name: Descargar y descifrar el estado (rama terraform-state)
+        env:
+          INFRA_EXISTE: ${{ needs.preparar.outputs.infra }}
+        run: |
+          rc=0; bash scripts/state-pull.sh || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            # Sin estado guardado: solo es válido si la infraestructura no existe todavía
+            if [ "$INFRA_EXISTE" = "true" ]; then
+              echo "::error::No hay estado en la rama terraform-state pero el grupo $RESOURCE_GROUP existe. Sube el estado desde tu PC con scripts/state-push.sh."
+              exit 1
+            fi
+            echo "Primera ejecución: no hay estado previo, Terraform creará todo."
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: terraform init
+        run: terraform init -input=false
+
+      - name: terraform plan
+        run: terraform plan -input=false -out cd.tfplan
+
+      - name: terraform apply
+        id: apply
+        run: terraform apply -input=false cd.tfplan
+
+      # Se sube el estado aunque el apply falle: refleja lo que quedó creado (lo necesita el destroy)
+      - name: Cifrar y subir el estado
+        if: always() && steps.apply.outcome != 'skipped'
+        env:
+          STATE_MOTIVO: "apply del CD, run ${{ github.run_id }}"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/state-push.sh
+
+  # ------------------------------------------------------------- 3. Despliegue
+  desplegar:
+    name: Desplegar ${{ matrix.servicio }}
+    needs: [preparar, auditoria, infra]
+    # Corre si la auditoría pasó (o se omitió porque la infra no existía) y además "infra" terminó bien,
+    # o se omitió (CD_INFRA != true) y la infraestructura ya existía
+    if: >
+      always() && needs.preparar.result == 'success' &&
+      (needs.auditoria.result == 'success' || needs.auditoria.result == 'skipped') &&
+      (needs.infra.result == 'success' ||
+       (needs.infra.result == 'skipped' && needs.preparar.outputs.infra == 'true'))
+    runs-on: ubuntu-latest
+    environment: produccion
+    strategy:
+      # Rolling entre servicios: uno a la vez, y si uno falla no se tocan los siguientes.
+      # gestion-pacientes va primero porque evaluación y alertas lo consumen.
+      max-parallel: 1
+      fail-fast: true
+      matrix:
+        servicio:
+          - servicio-gestion-pacientes
+          - servicio-ingesta-mediciones
+          - servicio-evaluacion-mediciones
+          - servicio-alertas
+    env:
+      APP: ${{ matrix.servicio }}
+      IMAGEN: ${{ needs.preparar.outputs.registro }}/${{ matrix.servicio }}:${{ needs.preparar.outputs.tag }}
+      TAG: ${{ needs.preparar.outputs.tag }}
+    steps:
+      - name: Iniciar sesión en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Revisión actual
+        id: actual
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          imagen=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query "properties.template.containers[0].image" -o tsv)
+          revision=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query properties.latestReadyRevisionName -o tsv)
+          echo "imagen=$imagen" >> "$GITHUB_OUTPUT"
+          echo "Revisión activa: $revision ($imagen)"
+
+      # Si Terraform acaba de crear la app, ya tiene esta imagen: no hace falta otra revisión
+      - name: Crear revisión nueva con la imagen ${{ needs.preparar.outputs.tag }}
+        id: nueva
+        if: steps.actual.outputs.imagen != env.IMAGEN
+        run: |
+          # Sufijo único por despliegue: empieza por letra; solo minúsculas, números y guiones.
+          # Corto, porque el nombre de la revisión (<app>--<sufijo>) tiene un máximo de caracteres.
+          sufijo=$(echo "r${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${TAG}" | tr 'A-Z._' 'a-z--' | cut -c1-24 | sed 's/-*$//')
+          az containerapp update -g "$RESOURCE_GROUP" -n "$APP" \
+            --image "$IMAGEN" \
+            --revision-suffix "$sufijo" \
+            --only-show-errors -o none
+          echo "revision=$APP--$sufijo" >> "$GITHUB_OUTPUT"
+
+      - name: Esperar a que la revisión nueva esté lista y reciba el tráfico
+        if: steps.nueva.outcome == 'success'
+        env:
+          NUEVA: ${{ steps.nueva.outputs.revision }}
+        run: |
+          for _ in $(seq 1 60); do
+            estado=$(az containerapp revision show -g "$RESOURCE_GROUP" -n "$APP" --revision "$NUEVA" \
+                     --query properties.provisioningState -o tsv 2>/dev/null || echo "Desconocido")
+            lista=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query properties.latestReadyRevisionName -o tsv)
+            echo "  $NUEVA: provisioningState=$estado · latestReadyRevision=$lista"
+            if [ "$estado" = "Failed" ]; then
+              echo "::error::La revisión $NUEVA falló."
+              exit 1
+            fi
+            if [ "$estado" = "Provisioned" ] && [ "$lista" = "$NUEVA" ]; then
+              echo "OK $APP sirve ahora $IMAGEN ($NUEVA)"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::La revisión $NUEVA no estuvo lista en 10 minutos."
+          exit 1
+
+      # Prueba de humo solo para las apps con ingress HTTP. Sin x-functions-key el host responde 401:
+      # basta con que no sea 5xx ni conexión rechazada (cold start incluido, min_replicas = 0).
+      - name: Prueba de humo
+        if: matrix.servicio == 'servicio-gestion-pacientes' || matrix.servicio == 'servicio-ingesta-mediciones'
+        run: |
+          fqdn=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query properties.configuration.ingress.fqdn -o tsv)
+          for _ in $(seq 1 30); do
+            codigo=$(curl -s -o /dev/null -m 30 -w '%{http_code}' "https://$fqdn/" || true)
+            if [ "$codigo" != "000" ] && [ "$codigo" -lt 500 ]; then
+              echo "OK https://$fqdn/ responde $codigo"; exit 0
+            fi
+            echo "  https://$fqdn/ -> $codigo, reintentando..."
+            sleep 10
+          done
+          echo "::error::$APP no responde tras el despliegue"
+          exit 1
+
+  # ------------------------------------ 4. Rollback si falló el despliegue de imágenes
+  # La infraestructura está bien; solo se vuelve a la versión anterior de los contenedores.
+  rollback:
+    name: Rollback a la versión anterior de las imágenes
+    needs: [preparar, desplegar]
+    if: always() && needs.desplegar.result == 'failure'
+    runs-on: ubuntu-latest
+    environment: produccion
+    env:
+      TAG: ${{ needs.preparar.outputs.tag }}
+      REGISTRO: ${{ needs.preparar.outputs.registro }}
+    steps:
+      - name: Iniciar sesión en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # Para cada servicio que quedó con la imagen nueva, se busca la revisión más reciente con otra
+      # imagen (las revisiones desactivadas se conservan) y se vuelve a desplegar esa imagen.
+      - name: Volver a la imagen anterior
+        run: |
+          az extension add --name containerapp --upgrade --only-show-errors
+          echo "::error::Falló el despliegue de $TAG. Se vuelve a la versión anterior de las imágenes; la infraestructura no se modifica."
+          for app in servicio-gestion-pacientes servicio-ingesta-mediciones servicio-evaluacion-mediciones servicio-alertas; do
+            nueva="$REGISTRO/$app:$TAG"
+            actual=$(az containerapp show -g "$RESOURCE_GROUP" -n "$app" --query "properties.template.containers[0].image" -o tsv)
+            if [ "$actual" != "$nueva" ]; then
+              echo "$app: no se cambió en este despliegue ($actual), se deja igual."
+              continue
+            fi
+            anterior=$(az containerapp revision list -g "$RESOURCE_GROUP" -n "$app" --all \
+              --query "sort_by([], &properties.createdTime)[?properties.template.containers[0].image != '$nueva'] | [-1].properties.template.containers[0].image" -o tsv)
+            if [ -z "$anterior" ]; then
+              echo "::warning::$app: no hay una versión anterior a la que volver."
+              continue
+            fi
+            echo "$app: $nueva -> $anterior"
+            az containerapp update -g "$RESOURCE_GROUP" -n "$app" --image "$anterior" \
+              --revision-suffix "rollback-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" --only-show-errors -o none
+          done
+
+  # ------------------------------------------- 5. Destroy si falló la infraestructura
+  destruir:
+    name: Destruir infraestructura (falló terraform apply)
+    needs: [preparar, infra]
+    # Solo si la infraestructura no se levantó bien. Un fallo al desplegar imágenes hace rollback, no destroy.
+    if: always() && needs.infra.result == 'failure'
+    runs-on: ubuntu-latest
+    environment: produccion
+    timeout-minutes: 120 # el APIM tarda en borrarse
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_STATE_PASSPHRASE: ${{ secrets.TF_STATE_PASSPHRASE }}
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_functions_master_key: ${{ secrets.FUNCTIONS_MASTER_KEY }}
+      TF_VAR_smtp_user: ${{ secrets.SMTP_USER }}
+      TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
+      TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
+      TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
+      TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+    defaults:
+      run:
+        working-directory: infrastructure
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - name: Descargar y descifrar el estado (rama terraform-state)
+        id: estado
+        run: |
+          rc=0; bash scripts/state-pull.sh || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::No hay estado guardado en terraform-state: no hay nada que destruir con Terraform."
+            echo "hay=false" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" -ne 0 ]; then
+            exit "$rc"
+          else
+            echo "hay=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: terraform init
+        if: steps.estado.outputs.hay == 'true'
+        run: terraform init -input=false
+
+      - name: terraform destroy
+        id: destroy
+        if: steps.estado.outputs.hay == 'true'
+        run: terraform destroy -auto-approve -input=false
+
+      # Se sube el estado pase lo que pase: si el destroy quedó a medias, refleja lo que queda
+      - name: Cifrar y subir el estado resultante
+        if: always() && steps.destroy.outcome != 'skipped'
+        env:
+          STATE_MOTIVO: "destroy automático del CD, run ${{ github.run_id }}"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/state-push.sh
+
+  # ---------------------------------------------------------------- 6. Resumen
+  resumen:
+    name: Resumen del despliegue
+    needs: [preparar, auditoria, infra, desplegar, rollback, destruir]
+    # No se escribe resumen cuando el run automático se omitió (CD_AUTOMATICO no es 'true')
+    if: always() && needs.preparar.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Escribir resumen
+        env:
+          TAG: ${{ needs.preparar.outputs.tag }}
+          INFRA_EXISTIA: ${{ needs.preparar.outputs.infra }}
+          PREPARAR: ${{ needs.preparar.result }}
+          AUDITORIA: ${{ needs.auditoria.result }}
+          INFRA: ${{ needs.infra.result }}
+          DESPLEGAR: ${{ needs.desplegar.result }}
+          ROLLBACK: ${{ needs.rollback.result }}
+          DESTRUIR: ${{ needs.destruir.result }}
+        run: |
+          {
+            echo "## Despliegue (CD)"
+            echo "| Paso | Resultado |"
+            echo "|---|---|"
+            echo "| Etiqueta | \`$TAG\` |"
+            echo "| Infraestructura existía al inicio | $INFRA_EXISTIA |"
+            echo "| Preparar | $PREPARAR |"
+            echo "| Auditoría del Reconciler y RGPD | $AUDITORIA |"
+            echo "| Infraestructura (terraform apply) | $INFRA |"
+            echo "| Desplegar | $DESPLEGAR |"
+            echo "| Rollback de imágenes | $ROLLBACK |"
+            echo "| Destroy | $DESTRUIR |"
+          } >> "$GITHUB_STEP_SUMMARY"

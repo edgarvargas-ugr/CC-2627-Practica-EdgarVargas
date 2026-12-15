@@ -23,6 +23,13 @@ resource "azurerm_role_assignment" "kv_admin" {
   scope                = azurerm_key_vault.kv.id
   role_definition_name = "Key Vault Secrets Officer"
   principal_id         = data.azurerm_client_config.actual.object_id
+
+  # Terraform lo ejecutan dos identidades (tu usuario en local y la identidad del CD en GitHub).
+  # Se conserva la de quien creo el vault; sin esto, cada apply de la otra identidad reemplazaria
+  # el rol. Ambas tienen ademas "Key Vault Secrets Officer" asignado a nivel de suscripcion.
+  lifecycle {
+    ignore_changes = [principal_id]
+  }
 }
 
 # Los Container Apps solo pueden leer

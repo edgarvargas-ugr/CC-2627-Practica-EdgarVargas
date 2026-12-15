@@ -1,0 +1,113 @@
+name: Destroy
+
+# Destruye TODA la infraestructura (terraform destroy). Solo se ejecuta a mano:
+#   Actions → Destroy → Run workflow, escribiendo "destruir" en la confirmación.
+# Usa el estado cifrado de la rama "terraform-state" y sube el estado resultante (vacío).
+on:
+  workflow_dispatch:
+    inputs:
+      confirmacion:
+        description: 'Escribe "destruir" para confirmar que quieres borrar toda la infraestructura'
+        required: true
+        type: string
+
+# Misma cola que el CD: nunca se destruye mientras se está desplegando (ni al revés)
+concurrency:
+  group: cd-produccion
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  destruir:
+    name: Destruir infraestructura (terraform destroy)
+    if: inputs.confirmacion == 'destruir'
+    runs-on: ubuntu-latest
+    environment: produccion
+    timeout-minutes: 120 # el APIM tarda en borrarse
+    permissions:
+      contents: write # subir el estado a la rama terraform-state
+      id-token: write # OIDC para Terraform
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_STATE_PASSPHRASE: ${{ secrets.TF_STATE_PASSPHRASE }}
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_functions_master_key: ${{ secrets.FUNCTIONS_MASTER_KEY }}
+      TF_VAR_smtp_user: ${{ secrets.SMTP_USER }}
+      TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
+      TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
+      TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
+      TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+    defaults:
+      run:
+        working-directory: infrastructure
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      - name: Descargar y descifrar el estado (rama terraform-state)
+        run: |
+          rc=0; bash scripts/state-pull.sh || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::No hay estado en la rama terraform-state. Si levantaste la infraestructura desde tu PC, súbelo con scripts/state-push.sh."
+          fi
+          exit "$rc"
+
+      - name: terraform init
+        run: terraform init -input=false
+
+      - name: Recursos que se van a destruir
+        run: |
+          total=$(terraform state list | wc -l)
+          echo "Recursos en el estado: $total"
+          terraform state list
+          if [ "$total" -eq 0 ]; then
+            echo "::notice::El estado está vacío: la infraestructura ya está destruida."
+          fi
+
+      - name: terraform destroy
+        id: destroy
+        run: terraform destroy -auto-approve -input=false
+
+      # Se sube el estado pase lo que pase: si el destroy quedó a medias, refleja lo que queda
+      - name: Cifrar y subir el estado resultante
+        if: always() && steps.destroy.outcome != 'skipped'
+        env:
+          STATE_MOTIVO: "destroy manual, run ${{ github.run_id }}"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/state-push.sh
+
+      - name: Resumen
+        if: always()
+        env:
+          RESULTADO: ${{ steps.destroy.outcome }}
+        run: |
+          {
+            echo "## Destroy manual"
+            echo "| Dato | Valor |"
+            echo "|---|---|"
+            echo "| Lanzado por | ${GITHUB_ACTOR} |"
+            echo "| terraform destroy | $RESULTADO |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  confirmacion-incorrecta:
+    name: Confirmación incorrecta
+    if: inputs.confirmacion != 'destruir'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::No se destruyó nada: la confirmación debe ser exactamente \"destruir\"."
+          exit 1

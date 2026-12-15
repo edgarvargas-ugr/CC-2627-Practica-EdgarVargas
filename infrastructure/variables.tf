@@ -1,7 +1,18 @@
 variable "resource_group_location" {
   type        = string
   default     = "polandcentral"
-  description = "Location of the resource group."
+  description = "Region del grupo de recursos (y de todos los recursos que heredan su region)."
+
+  # RGPD: los datos (pacientes, mediciones FHIR) solo pueden residir en la Union Europea.
+  # Suiza, Reino Unido y Noruega NO son UE, aunque tengan regiones europeas.
+  validation {
+    condition = contains([
+      "westeurope", "northeurope", "francecentral", "francesouth", "germanywestcentral", "germanynorth",
+      "swedencentral", "swedensouth", "polandcentral", "italynorth", "spaincentral", "austriaeast",
+      "belgiumcentral", "denmarkeast",
+    ], var.resource_group_location)
+    error_message = "RGPD: la region debe estar en la Union Europea (ej. polandcentral, westeurope, germanywestcentral)."
+  }
 }
 
 variable "resource_group_name_prefix" {
@@ -64,10 +75,26 @@ variable "image_tag" {
 }
 
 
+variable "crear_apim" {
+  type        = bool
+  default     = true
+  description = "Crea el API Management (Developer_1, ~50 USD/mes y ~40 min en crearse). false = sin APIM."
+}
+
 variable "apim_location" {
   type        = string
   default     = "polandcentral"
   description = "Region del APIM. La suscripcion solo permite: switzerlandnorth, austriaeast, belgiumcentral, polandcentral, denmarkeast."
+
+  # RGPD: el APIM procesa las peticiones con datos de pacientes, tambien debe estar en la UE
+  validation {
+    condition = contains([
+      "westeurope", "northeurope", "francecentral", "francesouth", "germanywestcentral", "germanynorth",
+      "swedencentral", "swedensouth", "polandcentral", "italynorth", "spaincentral", "austriaeast",
+      "belgiumcentral", "denmarkeast",
+    ], var.apim_location)
+    error_message = "RGPD: la region del APIM debe estar en la Union Europea (switzerlandnorth NO es UE)."
+  }
 }
 
 variable "apim_sku" {
