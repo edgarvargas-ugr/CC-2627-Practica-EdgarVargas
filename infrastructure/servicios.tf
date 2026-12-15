@@ -28,6 +28,16 @@ resource "azurerm_container_app" "gestion" {
 
   depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps]
 
+  # La imagen (y el sufijo de revision) la despliega el workflow de CD (.github/workflows/cd.yml)
+  # con la etiqueta inmutable sha-<commit>. Terraform crea la app con var.image_tag y despues
+  # no revierte la imagen desplegada por el CD a "latest" en cada plan.
+  lifecycle {
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].revision_suffix,
+    ]
+  }
+
   secret {
     name  = "host-json"
     value = local.functions_host_secrets
@@ -47,6 +57,17 @@ resource "azurerm_container_app" "gestion" {
       image  = "${local.imagen_base}/servicio-gestion-pacientes:${var.image_tag}"
       cpu    = 0.5
       memory = "1Gi"
+
+      # Probes: la revision nueva no recibe trafico hasta que el host de Functions escucha
+      # en el 8080; mientras tanto la revision anterior sigue atendiendo (despliegue sin caida)
+      startup_probe {
+        transport = "TCP"
+        port      = 8080
+      }
+      readiness_probe {
+        transport = "TCP"
+        port      = 8080
+      }
 
       env {
         name  = "FHIR_BASE_URL"
@@ -91,6 +112,16 @@ resource "azurerm_container_app" "ingesta" {
 
   depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps, azurerm_storage_queue.mediciones_ingestadas]
 
+  # La imagen (y el sufijo de revision) la despliega el workflow de CD (.github/workflows/cd.yml)
+  # con la etiqueta inmutable sha-<commit>. Terraform crea la app con var.image_tag y despues
+  # no revierte la imagen desplegada por el CD a "latest" en cada plan.
+  lifecycle {
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].revision_suffix,
+    ]
+  }
+
   secret {
     name  = "host-json"
     value = local.functions_host_secrets
@@ -120,6 +151,17 @@ resource "azurerm_container_app" "ingesta" {
       image  = "${local.imagen_base}/servicio-ingesta-mediciones:${var.image_tag}"
       cpu    = 0.5
       memory = "1Gi"
+
+      # Probes: la revision nueva no recibe trafico hasta que el host de Functions escucha
+      # en el 8080; mientras tanto la revision anterior sigue atendiendo (despliegue sin caida)
+      startup_probe {
+        transport = "TCP"
+        port      = 8080
+      }
+      readiness_probe {
+        transport = "TCP"
+        port      = 8080
+      }
 
       env {
         name  = "FHIR_BASE_URL"
@@ -198,6 +240,16 @@ resource "azurerm_container_app" "evaluacion" {
 
   depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps, azurerm_storage_queue.mediciones_ingestadas, azurerm_storage_queue.alertar]
 
+  # La imagen (y el sufijo de revision) la despliega el workflow de CD (.github/workflows/cd.yml)
+  # con la etiqueta inmutable sha-<commit>. Terraform crea la app con var.image_tag y despues
+  # no revierte la imagen desplegada por el CD a "latest" en cada plan.
+  lifecycle {
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].revision_suffix,
+    ]
+  }
+
   secret {
     name                = "storage-conn"
     key_vault_secret_id = azurerm_key_vault_secret.storage_conn.versionless_id
@@ -223,6 +275,17 @@ resource "azurerm_container_app" "evaluacion" {
       image  = "${local.imagen_base}/servicio-evaluacion-mediciones:${var.image_tag}"
       cpu    = 0.5
       memory = "1Gi"
+
+      # Probes: la revision nueva no recibe trafico hasta que el host de Functions escucha
+      # en el 8080; mientras tanto la revision anterior sigue atendiendo (despliegue sin caida)
+      startup_probe {
+        transport = "TCP"
+        port      = 8080
+      }
+      readiness_probe {
+        transport = "TCP"
+        port      = 8080
+      }
 
       env {
         name        = "AzureWebJobsStorage"
@@ -279,6 +342,16 @@ resource "azurerm_container_app" "alertas" {
 
   depends_on = [azapi_resource_action.env_estandar, azurerm_role_assignment.kv_apps, azurerm_storage_queue.alertar]
 
+  # La imagen (y el sufijo de revision) la despliega el workflow de CD (.github/workflows/cd.yml)
+  # con la etiqueta inmutable sha-<commit>. Terraform crea la app con var.image_tag y despues
+  # no revierte la imagen desplegada por el CD a "latest" en cada plan.
+  lifecycle {
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].revision_suffix,
+    ]
+  }
+
   secret {
     name                = "storage-conn"
     key_vault_secret_id = azurerm_key_vault_secret.storage_conn.versionless_id
@@ -304,6 +377,17 @@ resource "azurerm_container_app" "alertas" {
       image  = "${local.imagen_base}/servicio-alertas:${var.image_tag}"
       cpu    = 0.5
       memory = "1Gi"
+
+      # Probes: la revision nueva no recibe trafico hasta que el host de Functions escucha
+      # en el 8080; mientras tanto la revision anterior sigue atendiendo (despliegue sin caida)
+      startup_probe {
+        transport = "TCP"
+        port      = 8080
+      }
+      readiness_probe {
+        transport = "TCP"
+        port      = 8080
+      }
 
       env {
         name        = "AzureWebJobsStorage"

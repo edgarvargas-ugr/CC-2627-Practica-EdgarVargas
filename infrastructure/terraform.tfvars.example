@@ -8,6 +8,8 @@ db_password = "cambia-esta-contrasena"
 functions_master_key = "cambia-esta-clave-larga-y-aleatoria"
 
 # --- APIM ---
+# false = no se crea el APIM (ahorra costo y tiempo de despliegue)
+crear_apim           = true
 apim_publisher_name  = "Tu Nombre"
 apim_publisher_email = "tu-correo@ejemplo.com"
 

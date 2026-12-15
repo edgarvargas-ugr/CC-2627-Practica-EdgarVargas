@@ -13,11 +13,11 @@ output "storage_connection_string" {
 
 
 output "apim_gateway_url" {
-  value = azurerm_api_management.apim.gateway_url
+  value = one(azurerm_api_management.apim[*].gateway_url) # null si crear_apim = false
 }
 
 output "apim_subscription_key" {
-  value     = azurerm_api_management_subscription.simulador.primary_key
+  value     = one(azurerm_api_management_subscription.simulador[*].primary_key)
   sensitive = true
 }
 
