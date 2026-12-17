@@ -130,6 +130,22 @@ Para que la auditoría solo marque deriva **real**, el código declara (o ignora
 | Reglas de escalado por cola | Azure las devuelve como `azure_queue_scale_rule` | Declaradas con ese mismo bloque |
 | Asignación de rol de administrador del Key Vault | Cambia según quién ejecute Terraform (usuario o pipeline) | `ignore_changes = [principal_id]` |
 
+### Reconciler implementado y funcionando
+
+El patrón Reconciler está implementado en el pipeline y funciona: ante un cambio manual en la nube, fuera de Terraform, lo detecta y lo corrige. En la prueba se abrió a mano una regla de entrada en el grupo de seguridad de red `nsg-snet-apps` (puerto `8080` desde Internet), algo que no está en el código.
+
+<img width="959" height="499" alt="Cambio manual fuera de Terraform" src="https://github.com/user-attachments/assets/aa6f072a-f4d5-4da0-bd66-5a2e43a8d556" />
+
+Se ejecuta nuevamente el CD. El job `auditoria` encuentra el cambio (`terraform plan -detailed-exitcode` termina con código `2` y el resumen muestra `azurerm_network_security_group.apps` con la regla que sobra) y, como `CD_INFRA = true`, el job `infra` **reconcilia**: aplica el código y elimina la regla manual. La ejecución termina con éxito y la nube vuelve a coincidir exactamente con el código.
+
+<img width="956" height="494" alt="El CD detecta la deriva y reconcilia" src="https://github.com/user-attachments/assets/3c0f57c6-7071-4903-b227-5a7914627843" />
+
+| Escenario | Resultado de la auditoría | Qué hace el pipeline |
+|---|---|---|
+| Nadie toca la nube | Código `0`, sin diferencias | Despliega directamente |
+| Cambio manual y `CD_INFRA = true` | Código `2`, deriva detectada | **Reconcilia** con `terraform apply` (elimina el cambio) y despliega |
+| Cambio manual y `CD_INFRA = false` | Código `2`, deriva detectada | **Detiene el despliegue** hasta que se reconcilie |
+
 ---
 
 ## 3. Configuración de Seguridad y Secretos
