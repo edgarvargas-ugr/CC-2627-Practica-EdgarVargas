@@ -310,14 +310,13 @@ resource "azurerm_container_app" "evaluacion" {
     }
 
     # Escala segun los mensajes de la cola (una Function sin HTTP quedaria dormida)
-    custom_scale_rule {
-      name             = "cola-mediciones"
-      custom_rule_type = "azure-queue"
-      metadata = {
-        queueName   = azurerm_storage_queue.mediciones_ingestadas.name
-        queueLength = "1"
-        accountName = azurerm_storage_account.st.name
-      }
+    # Bloque nativo de cola: Azure devuelve las reglas "azure-queue" asi, y declararla como
+    # custom_scale_rule hacia que cada plan viera una diferencia (falsa deriva en la auditoria).
+    # Con autenticacion por cadena de conexion KEDA no necesita accountName.
+    azure_queue_scale_rule {
+      name         = "cola-mediciones"
+      queue_name   = azurerm_storage_queue.mediciones_ingestadas.name
+      queue_length = 1
       authentication {
         secret_name       = "storage-conn"
         trigger_parameter = "connection"
@@ -423,14 +422,13 @@ resource "azurerm_container_app" "alertas" {
       }
     }
 
-    custom_scale_rule {
-      name             = "cola-alertas"
-      custom_rule_type = "azure-queue"
-      metadata = {
-        queueName   = azurerm_storage_queue.alertar.name
-        queueLength = "1"
-        accountName = azurerm_storage_account.st.name
-      }
+    # Bloque nativo de cola: Azure devuelve las reglas "azure-queue" asi, y declararla como
+    # custom_scale_rule hacia que cada plan viera una diferencia (falsa deriva en la auditoria).
+    # Con autenticacion por cadena de conexion KEDA no necesita accountName.
+    azure_queue_scale_rule {
+      name         = "cola-alertas"
+      queue_name   = azurerm_storage_queue.alertar.name
+      queue_length = 1
       authentication {
         secret_name       = "storage-conn"
         trigger_parameter = "connection"

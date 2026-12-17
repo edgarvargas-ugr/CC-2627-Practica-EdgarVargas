@@ -20,8 +20,10 @@ name: CD
 #                   Azure mantiene la revisión anterior hasta que la nueva pasa sus probes.
 #   4. rollback   → si falló "desplegar": marca el error y devuelve a la imagen anterior los servicios
 #                   que este run cambió. La infraestructura NO se toca.
-#   5. destruir   → SOLO si falló "infra" (la infraestructura no se levantó bien): terraform destroy
-#                   y sube el estado resultante.
+#   5. si falló "infra":
+#      - revertir → la infraestructura YA existía: vuelve a aplicar el código del último apply correcto
+#                   (commit guardado en ultimo-apply-ok.txt de la rama terraform-state). No destruye nada.
+#      - destruir → era una creación desde cero que no se levantó bien: terraform destroy de lo creado.
 #
 # Variables del repositorio (Settings → Secrets and variables → Actions → Variables):
 #   CD_AUTOMATICO (true/false), CD_INFRA (true/false), CREAR_APIM (true/false), APIM_PUBLISHER_NAME
@@ -337,11 +339,13 @@ jobs:
         id: apply
         run: terraform apply -input=false cd.tfplan
 
-      # Se sube el estado aunque el apply falle: refleja lo que quedó creado (lo necesita el destroy)
+      # Se sube el estado aunque el apply falle: refleja lo que quedó creado (lo necesitan revertir y destruir).
+      # Si el apply terminó bien se guarda también este commit como "último apply correcto".
       - name: Cifrar y subir el estado
         if: always() && steps.apply.outcome != 'skipped'
         env:
           STATE_MOTIVO: "apply del CD, run ${{ github.run_id }}"
+          APPLY_OK_SHA: ${{ steps.apply.outcome == 'success' && github.sha || '' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -489,12 +493,111 @@ jobs:
               --revision-suffix "rollback-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" --only-show-errors -o none
           done
 
-  # ------------------------------------------- 5. Destroy si falló la infraestructura
-  destruir:
-    name: Destruir infraestructura (falló terraform apply)
+  # ------------------------- 5a. Revertir la infraestructura si falló un cambio sobre una existente
+  revertir:
+    name: Revertir infraestructura al último apply correcto
     needs: [preparar, infra]
-    # Solo si la infraestructura no se levantó bien. Un fallo al desplegar imágenes hace rollback, no destroy.
-    if: always() && needs.infra.result == 'failure'
+    # La infraestructura ya existía: no se destruye, se vuelve a aplicar el código que funcionó la última vez
+    if: always() && needs.infra.result == 'failure' && needs.preparar.outputs.infra == 'true'
+    runs-on: ubuntu-latest
+    environment: produccion
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      ARM_USE_OIDC: "true"
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      TF_STATE_PASSPHRASE: ${{ secrets.TF_STATE_PASSPHRASE }}
+      TF_STATE_BRANCH: terraform-state
+      TF_IN_AUTOMATION: "true"
+      TF_VAR_db_password: ${{ secrets.DB_PASSWORD }}
+      TF_VAR_functions_master_key: ${{ secrets.FUNCTIONS_MASTER_KEY }}
+      TF_VAR_smtp_user: ${{ secrets.SMTP_USER }}
+      TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
+      TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
+      TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
+      TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+    defaults:
+      run:
+        working-directory: infrastructure
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~1.17"
+          terraform_wrapper: false
+
+      # Commit del último apply correcto, guardado por el paso "infra" en la rama del estado
+      - name: Buscar el último apply correcto
+        id: bueno
+        run: |
+          git fetch -q origin "$TF_STATE_BRANCH"
+          sha=$(git show "origin/$TF_STATE_BRANCH:ultimo-apply-ok.txt" 2> /dev/null | tr -d '[:space:]' || true)
+          if [ -z "$sha" ]; then
+            echo "::error::No hay registro de un apply correcto anterior: no se puede revertir automáticamente. La infraestructura queda como la dejó el apply fallido (NO se destruye). Revisa el error y vuelve a ejecutar el CD."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Se revierte la infraestructura al código del commit $sha"
+
+      # Solo los .tf y el lock de ese commit; los scripts del estado siguen siendo los actuales
+      - name: Recuperar el código de Terraform de ese commit
+        env:
+          SHA: ${{ steps.bueno.outputs.sha }}
+        run: |
+          # Se borran los .tf actuales para que no sobreviva un archivo nuevo del commit que falló
+          find . -maxdepth 1 -name '*.tf' -delete
+          git ls-tree --name-only "$SHA" | grep -E '\.tf$|^\.terraform\.lock\.hcl$' | xargs git checkout "$SHA" --
+          echo "Diferencias con el código que falló:"
+          git status --short -- . || true
+
+      - name: Descargar y descifrar el estado (rama terraform-state)
+        run: bash scripts/state-pull.sh
+
+      - name: terraform init
+        run: terraform init -input=false
+
+      - name: terraform plan (reversión)
+        run: terraform plan -input=false -out revertir.tfplan
+
+      - name: terraform apply (reversión)
+        id: apply
+        run: terraform apply -input=false revertir.tfplan
+
+      - name: Cifrar y subir el estado
+        if: always() && steps.apply.outcome != 'skipped'
+        env:
+          STATE_MOTIVO: "reversión al commit ${{ steps.bueno.outputs.sha }}, run ${{ github.run_id }}"
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          bash scripts/state-push.sh
+
+      - name: Resultado
+        if: always()
+        env:
+          RESULTADO: ${{ steps.apply.outcome }}
+          SHA: ${{ steps.bueno.outputs.sha }}
+        run: |
+          if [ "$RESULTADO" = "success" ]; then
+            echo "::warning::El apply falló y la infraestructura se revirtió al código del commit $SHA."
+          else
+            echo "::error::La reversión no se completó; la infraestructura NO se destruyó. Revisa el error."
+          fi
+
+  # ------------------------- 5b. Destroy si falló la creación desde cero de la infraestructura
+  destruir:
+    name: Destruir infraestructura (falló la creación)
+    needs: [preparar, infra]
+    # Solo si era una creación nueva que no se levantó bien: no deja recursos a medias (y con costo).
+    # Si la infraestructura ya existía se revierte (job "revertir"). Un fallo al desplegar imágenes hace rollback.
+    if: always() && needs.infra.result == 'failure' && needs.preparar.outputs.infra != 'true'
     runs-on: ubuntu-latest
     environment: produccion
     timeout-minutes: 120 # el APIM tarda en borrarse
@@ -563,7 +666,7 @@ jobs:
   # ---------------------------------------------------------------- 6. Resumen
   resumen:
     name: Resumen del despliegue
-    needs: [preparar, auditoria, infra, desplegar, rollback, destruir]
+    needs: [preparar, auditoria, infra, desplegar, rollback, revertir, destruir]
     # No se escribe resumen cuando el run automático se omitió (CD_AUTOMATICO no es 'true')
     if: always() && needs.preparar.result != 'skipped'
     runs-on: ubuntu-latest
@@ -577,6 +680,7 @@ jobs:
           INFRA: ${{ needs.infra.result }}
           DESPLEGAR: ${{ needs.desplegar.result }}
           ROLLBACK: ${{ needs.rollback.result }}
+          REVERTIR: ${{ needs.revertir.result }}
           DESTRUIR: ${{ needs.destruir.result }}
         run: |
           {
@@ -590,5 +694,6 @@ jobs:
             echo "| Infraestructura (terraform apply) | $INFRA |"
             echo "| Desplegar | $DESPLEGAR |"
             echo "| Rollback de imágenes | $ROLLBACK |"
+            echo "| Revertir infraestructura | $REVERTIR |"
             echo "| Destroy | $DESTRUIR |"
           } >> "$GITHUB_STEP_SUMMARY"

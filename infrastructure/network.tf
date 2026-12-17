@@ -36,6 +36,10 @@ resource "azurerm_subnet" "postgres" {
   virtual_network_name = azurerm_virtual_network.vnet.name
   address_prefixes     = [var.subnet_postgres_prefix]
 
+  # PostgreSQL Flexible Server anade este service endpoint al vincularse a la subred delegada.
+  # Se declara para que la auditoria del Reconciler no lo vea como deriva en cada ejecucion.
+  service_endpoints = ["Microsoft.Storage"]
+
   delegation {
     name = "postgres"
     service_delegation {

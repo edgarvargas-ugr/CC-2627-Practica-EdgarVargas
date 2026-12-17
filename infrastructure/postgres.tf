@@ -17,6 +17,15 @@ resource "azurerm_postgresql_flexible_server" "pg" {
   delegated_subnet_id           = azurerm_subnet.postgres.id
   private_dns_zone_id           = azurerm_private_dns_zone.postgres.id
 
+  # La zona solo se elige al crear el servidor: Azure no deja moverla despues
+  # (salvo intercambiandola con la standby de alta disponibilidad, que aqui no hay).
+  # Sin esto, si la zona real difiere de var.pg_zone (Azure eligio otra, o el
+  # estado viene de un apply con otro pg_zone), el plan intenta cambiarla y el
+  # apply falla con "`zone` can only be changed when exchanged with ...".
+  lifecycle {
+    ignore_changes = [zone]
+  }
+
   depends_on = [
     azurerm_private_dns_zone_virtual_network_link.postgres,
     azurerm_subnet_network_security_group_association.postgres,
