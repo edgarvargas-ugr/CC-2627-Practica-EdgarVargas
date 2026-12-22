@@ -33,6 +33,7 @@ jobs:
           - servicio-ingesta-mediciones
           - servicio-evaluacion-mediciones
           - servicio-alertas
+          - health-sidecar
     steps:
       - uses: actions/checkout@v4
 
@@ -148,6 +149,28 @@ jobs:
             echo "OK Observation/$id se lee por id desde gestión ($codigo)"
           done
 
+      # Se consulta desde dentro del sidecar porque evaluación no publica puertos.
+      # alertas solo se comprueba con /health/ready: /health depende de un SMTP externo.
+      - name: Healthcheck de los sidecars
+        run: |
+          comprobar() {
+            for _ in $(seq 1 20); do
+              if docker compose exec -T "$1-health" wget -qO- "http://127.0.0.1:8081$2"; then echo; return 0; fi
+              sleep 3
+            done
+            echo "ERROR: $1 no está sano ($2)"; return 1
+          }
+          comprobar servicio-gestion-pacientes /health
+          comprobar servicio-ingesta-mediciones /health
+          comprobar servicio-evaluacion-mediciones /health
+          comprobar servicio-alertas /health/ready
+
+          # La misma respuesta a través del microservicio (la ruta que consulta el APIM)
+          set -a; . ./.env; set +a
+          for puerto in "$GESTION_PACIENTES_PORT" "$INGESTA_PORT"; do
+            curl -fsS -H "x-functions-key: $FUNCTIONS_MASTER_KEY" "http://localhost:$puerto/api/v1/health"; echo
+          done
+
       - name: Logs de los contenedores (solo si falla)
         if: failure()
         run: docker compose logs --no-color --tail 200
@@ -174,6 +197,7 @@ jobs:
           - servicio-ingesta-mediciones
           - servicio-evaluacion-mediciones
           - servicio-alertas
+          - health-sidecar
     steps:
       - uses: actions/checkout@v4
 

@@ -2,6 +2,9 @@ locals {
   imagen_base = "ghcr.io/edgarvargas-ugr/cc-2627-practica-edgarvargas"
   fhir_url    = "https://${azurerm_container_app.hapi.ingress[0].fqdn}/fhir"
 
+  # Sidecar de healthcheck: su version la fija Terraform, no el CD
+  health_sidecar_image = "${local.imagen_base}/health-sidecar:${var.health_sidecar_tag}"
+
   # host.json de secretos de las Functions (equivale al "configs" del docker compose)
   functions_host_secrets = jsonencode({
     masterKey    = { name = "master", value = var.functions_master_key, encrypted = false }
@@ -82,6 +85,44 @@ resource "azurerm_container_app" "gestion" {
         name     = "functions-secrets"
         path     = "/azure-functions-host/Secrets/host.json"
         sub_path = "host-json"
+      }
+    }
+
+    # Sidecar de healthcheck: comparte localhost con el microservicio (services/health-sidecar)
+    container {
+      name   = "health-sidecar"
+      image  = local.health_sidecar_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      startup_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      # La replica solo esta lista si el microservicio responde por HTTP (no incluye dependencias)
+      readiness_probe {
+        transport        = "HTTP"
+        port             = 8081
+        path             = "/health/ready"
+        interval_seconds = 10
+        timeout          = 5
+      }
+
+      env {
+        name  = "SERVICE_NAME"
+        value = "servicio-gestion-pacientes"
+      }
+      env {
+        name = "DEPENDENCY_CHECKS"
+        value = join(";", [
+          "${local.fhir_url}/metadata",
+        ])
       }
     }
   }
@@ -187,6 +228,46 @@ resource "azurerm_container_app" "ingesta" {
       }
     }
 
+    # Sidecar de healthcheck: comparte localhost con el microservicio (services/health-sidecar)
+    container {
+      name   = "health-sidecar"
+      image  = local.health_sidecar_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      startup_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      # La replica solo esta lista si el microservicio responde por HTTP (no incluye dependencias)
+      readiness_probe {
+        transport        = "HTTP"
+        port             = 8081
+        path             = "/health/ready"
+        interval_seconds = 10
+        timeout          = 5
+      }
+
+      env {
+        name  = "SERVICE_NAME"
+        value = "servicio-ingesta-mediciones"
+      }
+      env {
+        name = "DEPENDENCY_CHECKS"
+        value = join(";", [
+          "${local.fhir_url}/metadata",
+          "tcp://${azurerm_storage_account.st.primary_queue_host}:443",
+          "tcp://${azurerm_eventhub_namespace.evh.name}.servicebus.windows.net:5671",
+        ])
+      }
+    }
+
     # Al definir una regla propia se pierde la de HTTP por defecto: se declara de nuevo
     http_scale_rule {
       name                = "http"
@@ -224,7 +305,7 @@ resource "azurerm_container_app" "ingesta" {
   }
 }
 
-# ---------------- evaluacion-mediciones (cola, sin ingress) ----------------
+# ---------------- evaluacion-mediciones (cola; ingress solo para el healthcheck) ----------------
 resource "azurerm_container_app" "evaluacion" {
   name                         = "servicio-evaluacion-mediciones"
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
@@ -250,6 +331,11 @@ resource "azurerm_container_app" "evaluacion" {
     ]
   }
 
+  # Clave de las Functions: se envia al consultar /api/v1/health
+  secret {
+    name  = "host-json"
+    value = local.functions_host_secrets
+  }
   secret {
     name                = "storage-conn"
     key_vault_secret_id = azurerm_key_vault_secret.storage_conn.versionless_id
@@ -269,6 +355,11 @@ resource "azurerm_container_app" "evaluacion" {
   template {
     min_replicas = 0
     max_replicas = 1
+
+    volume {
+      name         = "functions-secrets"
+      storage_type = "Secret"
+    }
 
     container {
       name   = "evaluacion"
@@ -307,6 +398,52 @@ resource "azurerm_container_app" "evaluacion" {
         name  = "AzureWebJobsSecretStorageType"
         value = "Files"
       }
+
+      volume_mounts {
+        name     = "functions-secrets"
+        path     = "/azure-functions-host/Secrets/host.json"
+        sub_path = "host-json"
+      }
+    }
+
+    # Sidecar de healthcheck: comparte localhost con el microservicio (services/health-sidecar)
+    container {
+      name   = "health-sidecar"
+      image  = local.health_sidecar_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      startup_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      # La replica solo esta lista si el microservicio responde por HTTP (no incluye dependencias)
+      readiness_probe {
+        transport        = "HTTP"
+        port             = 8081
+        path             = "/health/ready"
+        interval_seconds = 10
+        timeout          = 5
+      }
+
+      env {
+        name  = "SERVICE_NAME"
+        value = "servicio-evaluacion-mediciones"
+      }
+      env {
+        name = "DEPENDENCY_CHECKS"
+        value = join(";", [
+          "https://${azurerm_container_app.gestion.ingress[0].fqdn}/",
+          "tcp://${local.redis_connection}",
+          "tcp://${azurerm_storage_account.st.primary_queue_host}:443",
+        ])
+      }
     }
 
     # Escala segun los mensajes de la cola (una Function sin HTTP quedaria dormida)
@@ -322,10 +459,36 @@ resource "azurerm_container_app" "evaluacion" {
         trigger_parameter = "connection"
       }
     }
+
+    # El healthcheck tambien despierta la app (sin esta regla solo la despierta la cola)
+    http_scale_rule {
+      name                = "http"
+      concurrent_requests = "10"
+    }
+  }
+
+  # Entrada HTTP solo para /api/v1/health (exige x-functions-key).
+  # Con APIM se limita a su IP (el resto recibe 403); sin APIM queda abierta para consultarlo directamente.
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+    dynamic "ip_security_restriction" {
+      for_each = var.crear_apim ? [1] : []
+      content {
+        name             = "solo-apim"
+        action           = "Allow"
+        ip_address_range = "${azurerm_api_management.apim[0].public_ip_addresses[0]}/32"
+        description      = "Healthcheck agregado del APIM"
+      }
+    }
   }
 }
 
-# ---------------- alertas (cola + SMTP, sin ingress) ----------------
+# ---------------- alertas (cola + SMTP; ingress solo para el healthcheck) ----------------
 resource "azurerm_container_app" "alertas" {
   name                         = "servicio-alertas"
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
@@ -351,6 +514,11 @@ resource "azurerm_container_app" "alertas" {
     ]
   }
 
+  # Clave de las Functions: se envia al consultar /api/v1/health
+  secret {
+    name  = "host-json"
+    value = local.functions_host_secrets
+  }
   secret {
     name                = "storage-conn"
     key_vault_secret_id = azurerm_key_vault_secret.storage_conn.versionless_id
@@ -370,6 +538,11 @@ resource "azurerm_container_app" "alertas" {
   template {
     min_replicas = 0
     max_replicas = 1
+
+    volume {
+      name         = "functions-secrets"
+      storage_type = "Secret"
+    }
 
     container {
       name   = "alertas"
@@ -420,6 +593,52 @@ resource "azurerm_container_app" "alertas" {
         name  = "AzureWebJobsSecretStorageType"
         value = "Files"
       }
+
+      volume_mounts {
+        name     = "functions-secrets"
+        path     = "/azure-functions-host/Secrets/host.json"
+        sub_path = "host-json"
+      }
+    }
+
+    # Sidecar de healthcheck: comparte localhost con el microservicio (services/health-sidecar)
+    container {
+      name   = "health-sidecar"
+      image  = local.health_sidecar_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      startup_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      liveness_probe {
+        transport = "HTTP"
+        port      = 8081
+        path      = "/health/live"
+      }
+      # La replica solo esta lista si el microservicio responde por HTTP (no incluye dependencias)
+      readiness_probe {
+        transport        = "HTTP"
+        port             = 8081
+        path             = "/health/ready"
+        interval_seconds = 10
+        timeout          = 5
+      }
+
+      env {
+        name  = "SERVICE_NAME"
+        value = "servicio-alertas"
+      }
+      env {
+        name = "DEPENDENCY_CHECKS"
+        value = join(";", [
+          "https://${azurerm_container_app.gestion.ingress[0].fqdn}/",
+          "tcp://${azurerm_storage_account.st.primary_queue_host}:443",
+          "tcp://${var.smtp_host}:${var.smtp_port}",
+        ])
+      }
     }
 
     # Bloque nativo de cola: Azure devuelve las reglas "azure-queue" asi, y declararla como
@@ -432,6 +651,32 @@ resource "azurerm_container_app" "alertas" {
       authentication {
         secret_name       = "storage-conn"
         trigger_parameter = "connection"
+      }
+    }
+
+    # El healthcheck tambien despierta la app (sin esta regla solo la despierta la cola)
+    http_scale_rule {
+      name                = "http"
+      concurrent_requests = "10"
+    }
+  }
+
+  # Entrada HTTP solo para /api/v1/health (exige x-functions-key).
+  # Con APIM se limita a su IP (el resto recibe 403); sin APIM queda abierta para consultarlo directamente.
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+    dynamic "ip_security_restriction" {
+      for_each = var.crear_apim ? [1] : []
+      content {
+        name             = "solo-apim"
+        action           = "Allow"
+        ip_address_range = "${azurerm_api_management.apim[0].public_ip_addresses[0]}/32"
+        description      = "Healthcheck agregado del APIM"
       }
     }
   }

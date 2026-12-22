@@ -74,6 +74,12 @@ variable "image_tag" {
   description = "Etiqueta de las imagenes en GHCR."
 }
 
+variable "health_sidecar_tag" {
+  type        = string
+  default     = "latest"
+  description = "Etiqueta en GHCR del sidecar de healthcheck. Para fijar una version inmutable: sha-<commit>."
+}
+
 
 variable "crear_apim" {
   type        = bool

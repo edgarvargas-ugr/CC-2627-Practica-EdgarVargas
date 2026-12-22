@@ -40,13 +40,14 @@ Infraestructura de la plataforma de monitoreo de salud en **Microsoft Azure**, d
 | `output.tf` | Salidas: URLs, nombres y cadenas de conexión (marcadas `sensitive`) |
 | `network.tf` | **Capa de red**: VNet, subredes, NSGs, tablas de rutas y DNS privado |
 | `hapi.tf` | Entorno de Container Apps (integrado en la VNet) y `fhir-service` |
-| `servicios.tf` | Los cuatro microservicios (Azure Functions en contenedor) |
+| `servicios.tf` | Los cuatro microservicios (Azure Functions en contenedor), cada uno con su [sidecar de healthcheck](../services/health-sidecar/README.md) |
 | `redis.tf` | Redis como Container App con ingress TCP interno |
 | `postgres.tf` | **Capa de persistencia**: PostgreSQL Flexible Server con acceso privado |
 | `storage.tf` | Storage Account y colas |
 | `eventhub.tf` | Event Hubs y reglas de autorización (envío / escucha) |
 | `keyvault.tf` | Key Vault, identidad administrada, roles RBAC y secretos |
 | `apim.tf` | API Management: APIs, operaciones, política `x-functions-key`, producto y suscripción |
+| `apim-health.tf` | Healthcheck agregado del APIM (`GET /health`), que consulta a los cuatro microservicios |
 | `terraform.tfvars.example` | Plantilla de valores (el `terraform.tfvars` ejemplo de que variables poner) |
 
 ---

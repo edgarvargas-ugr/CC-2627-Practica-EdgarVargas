@@ -56,10 +56,12 @@ Se usa la etiqueta `sha-<commit>` (inmutable) y no `latest`, de forma que cada d
 ### Estrategia de actualización: reemplazo inmutable + rolling
 
 - Cada Container App está en modo de revisión **Single**: cada despliegue crea una **revisión nueva e inmutable** (`--revision-suffix r<run>-<intento>-<tag>`); la revisión anterior no se modifica.
-- Azure mantiene el tráfico en la revisión anterior hasta que la nueva supera sus **probes de arranque y disponibilidad** (TCP 8080, definidas en Terraform), por lo que no hay caída del servicio.
+- Azure mantiene el tráfico en la revisión anterior hasta que la nueva supera sus **probes de arranque y disponibilidad** (TCP 8080 en el microservicio y `/health/ready` en el sidecar, definidas en Terraform), por lo que no hay caída del servicio.
 - Los servicios se actualizan **de uno en uno** (`max-parallel: 1`, `fail-fast`): si uno falla, no se toca el resto.
 - Tras cada despliegue se espera a que la revisión nueva reciba el tráfico y se ejecuta una **prueba de humo** HTTP.
 - Si algo falla, el job `rollback` vuelve a crear una revisión con la **imagen anterior** de cada servicio afectado.
+
+Cada Container App lleva además el contenedor [`health-sidecar`](../../services/health-sidecar/README.md). El CD solo cambia la imagen del microservicio (`--container-name`); la versión del sidecar la fija Terraform con `health_sidecar_tag`.
 
 Terraform crea las Container Apps, pero ignora la imagen (`lifecycle { ignore_changes = [image, revision_suffix] }`): la versión de la imagen la gestiona el CD y no aparece como deriva en la auditoría.
 

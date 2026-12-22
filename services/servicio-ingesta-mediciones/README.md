@@ -82,3 +82,15 @@ Se debe usar secrets-host-template.json y generar el propio secrets-host.json, e
   servicio-ingesta-mediciones```
 
 ---
+
+## Healthcheck (patrón sidecar)
+
+El contenedor `servicio-ingesta-mediciones-health` acompaña a este servicio y comprueba que responde, además de `fhir-service`, la cola y (en Azure) Event Hubs. Con el entorno levantado mediante `docker compose` (desde `services/`):
+
+```powershell
+curl.exe http://localhost:8092/health
+```
+
+También se obtiene a través del servicio con `GET /api/v1/health` (puerto 8082, header `x-functions-key`), que es la ruta que consulta el APIM.
+
+Detalle de los endpoints y uso en Azure: [`health-sidecar/README.md`](../health-sidecar/README.md).

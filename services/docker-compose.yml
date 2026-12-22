@@ -3,6 +3,12 @@
 
 name: app-monitoreo-salud
 
+# Patrón sidecar: un contenedor de healthcheck por microservicio (ver health-sidecar/README.md).
+# Comparte la red del microservicio (network_mode), por lo que su puerto 8081 se publica en este.
+x-health-sidecar: &health-sidecar
+  build: ./health-sidecar
+  restart: unless-stopped
+
 services:
   # ---------- Datos ----------
   bd-fhir:
@@ -76,6 +82,7 @@ services:
         target: /azure-functions-host/Secrets/host.json
     ports:
       - "${GESTION_PACIENTES_PORT}:8080"
+      - "127.0.0.1:${GESTION_PACIENTES_HEALTH_PORT:-8091}:8081" # sidecar
     depends_on:
       - fhir-service
     networks: [red-datos, red-publica]
@@ -92,6 +99,7 @@ services:
         target: /azure-functions-host/Secrets/host.json
     ports:
       - "${INGESTA_PORT}:8080"
+      - "127.0.0.1:${INGESTA_HEALTH_PORT:-8092}:8081" # sidecar
     depends_on:
       - fhir-service
       - azurite
@@ -127,11 +135,59 @@ services:
       SMTP_USER: ${SMTP_USER}
       SMTP_PASSWORD: ${SMTP_PASSWORD}
       AzureWebJobsSecretStorageType: Files
+    ports:
+      - "127.0.0.1:${ALERTAS_HEALTH_PORT:-8094}:8081" # sidecar
     depends_on:
       - azurite
       - servicio-gestion-pacientes
     # red-publica le da salida a internet para el SMTP
     networks: [red-datos, red-publica]
+
+  # ---------- Sidecars de healthcheck ----------
+  servicio-gestion-pacientes-health:
+    <<: *health-sidecar
+    network_mode: "service:servicio-gestion-pacientes"
+    depends_on:
+      servicio-gestion-pacientes:
+        condition: service_started
+        restart: true
+    environment:
+      SERVICE_NAME: servicio-gestion-pacientes
+      DEPENDENCY_CHECKS: "http://fhir-service:8080/fhir/metadata"
+
+  servicio-ingesta-mediciones-health:
+    <<: *health-sidecar
+    network_mode: "service:servicio-ingesta-mediciones"
+    depends_on:
+      servicio-ingesta-mediciones:
+        condition: service_started
+        restart: true
+    environment:
+      SERVICE_NAME: servicio-ingesta-mediciones
+      DEPENDENCY_CHECKS: "http://fhir-service:8080/fhir/metadata;tcp://azurite:10001"
+
+  # Sin puerto publicado: evaluación solo está en red-datos (aislada)
+  servicio-evaluacion-mediciones-health:
+    <<: *health-sidecar
+    network_mode: "service:servicio-evaluacion-mediciones"
+    depends_on:
+      servicio-evaluacion-mediciones:
+        condition: service_started
+        restart: true
+    environment:
+      SERVICE_NAME: servicio-evaluacion-mediciones
+      DEPENDENCY_CHECKS: "http://servicio-gestion-pacientes:8080/;tcp://redis:6379;tcp://azurite:10001"
+
+  servicio-alertas-health:
+    <<: *health-sidecar
+    network_mode: "service:servicio-alertas"
+    depends_on:
+      servicio-alertas:
+        condition: service_started
+        restart: true
+    environment:
+      SERVICE_NAME: servicio-alertas
+      DEPENDENCY_CHECKS: "http://servicio-gestion-pacientes:8080/;tcp://azurite:10001;tcp://${SMTP_HOST}:${SMTP_PORT}"
 
 # La clave de las Functions se genera desde el .env (no hace falta un secrets-host.json)
 configs:

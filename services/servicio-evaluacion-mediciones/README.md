@@ -110,3 +110,17 @@ Se debe usar secrets-host-template.json y generar el propio secrets-host.json, e
   servicio-evaluacion-mediciones```
 
 ---
+
+## Healthcheck (patrón sidecar)
+
+El contenedor `servicio-evaluacion-mediciones-health` acompaña a este servicio y comprueba que responde, además de `servicio-gestion-pacientes`, Redis y la cola. Con el entorno levantado mediante `docker compose` (desde `services/`):
+
+Este servicio no publica puertos, así que se consulta desde el sidecar:
+
+```powershell
+docker compose exec servicio-evaluacion-mediciones-health wget -qO- http://127.0.0.1:8081/health
+```
+
+En Azure se consulta con `GET /api/v1/health` (header `x-functions-key`). Si hay APIM, el ingress del servicio solo admite la IP del APIM; sin APIM se consulta directamente.
+
+Detalle de los endpoints y uso en Azure: [`health-sidecar/README.md`](../health-sidecar/README.md).

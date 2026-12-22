@@ -98,6 +98,9 @@ jobs:
               || { echo "::error::No existe $REGISTRO/$s:$TAG (¿el CI de ese commit terminó bien?)"; exit 1; }
             echo "OK $REGISTRO/$s:$TAG"
           done
+          # La versión del sidecar la fija Terraform (health_sidecar_tag). El paquete debe ser público.
+          docker manifest inspect "$REGISTRO/health-sidecar:latest" > /dev/null \
+            || { echo "::error::No se puede leer $REGISTRO/health-sidecar:latest (¿el paquete existe y es público en GHCR?)"; exit 1; }
 
       - name: Iniciar sesión en Azure (OIDC)
         uses: azure/login@v2
@@ -393,18 +396,24 @@ jobs:
           az extension add --name containerapp --upgrade --only-show-errors
           imagen=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query "properties.template.containers[0].image" -o tsv)
           revision=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query properties.latestReadyRevisionName -o tsv)
+          # Cada app tiene dos contenedores: [0] el microservicio y [1] el sidecar de healthcheck
+          contenedor=$(az containerapp show -g "$RESOURCE_GROUP" -n "$APP" --query "properties.template.containers[0].name" -o tsv)
           echo "imagen=$imagen" >> "$GITHUB_OUTPUT"
+          echo "contenedor=$contenedor" >> "$GITHUB_OUTPUT"
           echo "Revisión activa: $revision ($imagen)"
 
       # Si Terraform acaba de crear la app, ya tiene esta imagen: no hace falta otra revisión
       - name: Crear revisión nueva con la imagen ${{ needs.preparar.outputs.tag }}
         id: nueva
         if: steps.actual.outputs.imagen != env.IMAGEN
+        env:
+          CONTENEDOR: ${{ steps.actual.outputs.contenedor }}
         run: |
           # Sufijo único por despliegue: empieza por letra; solo minúsculas, números y guiones.
           # Corto, porque el nombre de la revisión (<app>--<sufijo>) tiene un máximo de caracteres.
           sufijo=$(echo "r${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}-${TAG}" | tr 'A-Z._' 'a-z--' | cut -c1-24 | sed 's/-*$//')
           az containerapp update -g "$RESOURCE_GROUP" -n "$APP" \
+            --container-name "$CONTENEDOR" \
             --image "$IMAGEN" \
             --revision-suffix "$sufijo" \
             --only-show-errors -o none
@@ -489,7 +498,8 @@ jobs:
               continue
             fi
             echo "$app: $nueva -> $anterior"
-            az containerapp update -g "$RESOURCE_GROUP" -n "$app" --image "$anterior" \
+            contenedor=$(az containerapp show -g "$RESOURCE_GROUP" -n "$app" --query "properties.template.containers[0].name" -o tsv)
+            az containerapp update -g "$RESOURCE_GROUP" -n "$app" --container-name "$contenedor" --image "$anterior" \
               --revision-suffix "rollback-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" --only-show-errors -o none
           done
 

@@ -28,6 +28,10 @@ El archivo `services/docker-compose.yml` levanta todo el entorno local con un ú
 | `servicio-evaluacion-mediciones` | `services/servicio-evaluacion-mediciones` | C# (Azure Functions, .NET 8) | Evalúa cada medición contra los umbrales y publica una alerta si hay 3 fuera de rango en 3 minutos |
 | `servicio-alertas` | `services/servicio-alertas` | C# (Azure Functions, .NET 8) | Busca el grupo del paciente y envía el correo de alerta a los miembros que tengan email |
 
+#### Sidecars de healthcheck
+
+Cada microservicio propio tiene al lado un contenedor `<servicio>-health` que comprueba su estado y el de sus dependencias sin tocar su código. Uso en local y en Azure: [`health-sidecar/README.md`](health-sidecar/README.md).
+
 ### Flujo entre servicios
 
 ```
@@ -57,6 +61,7 @@ services/
 ├── servicio-ingesta-mediciones/     (Dockerfile propio)
 ├── servicio-evaluacion-mediciones/  (Dockerfile propio)
 ├── servicio-alertas/                (Dockerfile propio)
+├── health-sidecar/                  (Dockerfile propio, sidecar de healthcheck)
 └── fhir-service/config/hapi.application.yaml   # configuración de HAPI para PostgreSQL
 ```
 
@@ -75,7 +80,7 @@ services/
 4. **Volúmenes gestionados por Docker.** `bd-fhir-data`, `redis-data` y `azurite-data` conservan los datos aunque se reinicien o se eliminen los contenedores. Solo `docker compose down -v` los borra.
 5. **Orden de arranque.** `bd-fhir` y `redis` tienen `healthcheck` (`pg_isready` y `redis-cli ping`) y los servicios que dependen de ellos esperan con `depends_on: condition: service_healthy`. `fhir-service` no arranca hasta que la base de datos acepta conexiones.
 6. **Clave de las Azure Functions sin archivo.** Antes cada servicio montaba un `secrets-host.json`. Ahora el compose lo genera con `configs: content:` a partir de `FUNCTIONS_MASTER_KEY`, y esa misma variable se envía como `PACIENTES_FUNCTIONS_KEY` a evaluación y alertas. Así hay una única clave y nada que copiar a mano.
-7. **Solo se publican los puertos que se usan desde fuera.** Evaluación y alertas se activan por cola y no tienen endpoints HTTP, por lo que no exponen puerto.
+7. **Solo se publican los puertos que se usan desde fuera.** Evaluación y alertas se activan por cola y no tienen endpoints HTTP, por lo que no exponen el puerto del servicio. El healthcheck de gestión, ingesta y alertas se publica solo en `127.0.0.1`.
 8. **Imágenes con mínimo privilegio.** Los 4 Dockerfile son multietapa (compilación con `dotnet/sdk:8.0-alpine`, ejecución con la imagen oficial `azure-functions/dotnet-isolated`), ejecutan bajo el usuario no root `app` (UID 1654, creado en la imagen base) y declaran `EXPOSE 8080`. Como un usuario sin privilegios no puede escuchar en el puerto 80, el host de Functions se movió al 8080 con `ASPNETCORE_URLS`; por eso el compose publica `${PUERTO}:8080` y las llamadas entre servicios usan `http://servicio-gestion-pacientes:8080/api/v1/`. El puerto del equipo (8081, 8082...) no cambia.
 
 ### Variables de entorno (`.env.example`)
@@ -83,6 +88,7 @@ services/
 | Variable | Descripción |
 |---|---|
 | `FHIR_PORT`, `GESTION_PACIENTES_PORT`, `INGESTA_PORT` | Puertos publicados en el equipo (8090, 8081, 8082) |
+| `GESTION_PACIENTES_HEALTH_PORT`, `INGESTA_HEALTH_PORT`, `ALERTAS_HEALTH_PORT` | Puertos de los sidecars (8091, 8092, 8094). Opcionales |
 | `AZURITE_BLOB_PORT`, `AZURITE_QUEUE_PORT`, `AZURITE_TABLE_PORT` | Puertos de Azurite (11000, 11001, 11002) |
 | `HAPI_IMAGE` | Imagen de HAPI FHIR |
 | `FHIR_DB_NAME`, `FHIR_DB_USER`, `FHIR_DB_PASSWORD` | Base de datos de `fhir-service` |
