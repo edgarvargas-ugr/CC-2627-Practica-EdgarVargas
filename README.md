@@ -153,9 +153,11 @@ POST /api/v1/measurements
 
 ## 7. Infraestructura en Azure (Hito 3)
 
-La infraestructura se aprovisiona con Terraform en Azure (`polandcentral`): VNet con subred pública para Azure Container Apps y subred privada para PostgreSQL Flexible Server, NSGs con mínimo privilegio, tablas de rutas, API Management, Event Hubs, Key Vault y Storage.
+La infraestructura se aprovisiona con Terraform en Azure (`polandcentral`): VNet con subred pública para Azure Container Apps y subred privada para PostgreSQL Flexible Server, NSGs con mínimo privilegio, tablas de rutas, API Management, Event Hubs, Key Vault y Storage. El portal web y el simulador se publican en un plan gratuito de App Service (`belgiumcentral`).
 
 ![Arquitectura Azure](docs/img/arquitectura-azure.png)
+
+> **Pendiente:** el diagrama ya muestra a `servicio-ingesta-mediciones` leyendo el Event Hub (`EventHubTrigger`). La infraestructura está lista, pero esa función todavía no está en el código: de momento, lo que envía el simulador se queda en el Event Hub.
 
 El detalle de la arquitectura, la capa de red, la gestión de secretos, el experimento del patrón Reconciler (drift → `plan` → `apply`) y la destrucción de la infraestructura está en [`infrastructure/README.md`](infrastructure/README.md).
 

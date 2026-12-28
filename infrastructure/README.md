@@ -3,7 +3,7 @@
 Infraestructura de la plataforma de monitoreo de salud en **Microsoft Azure**, declarada con Terraform (proveedores `azurerm ~> 4.0` y `azapi ~> 2.0`). Este documento describe la arquitectura desplegada, cómo se cumple cada entregable del hito y el experimento del **patrón Reconciler** (detección y corrección de *drift*), terminando con la destrucción controlada de la infraestructura.
 
 - **Proveedor:** Azure (suscripción de estudiante, Universidad de Granada)
-- **Región:** `polandcentral` (una de las regiones permitidas por la política de la suscripción)
+- **Región:** `polandcentral` (una de las regiones permitidas por la política de la suscripción); el portal y el simulador, en `belgiumcentral`
 - **Grupo de recursos:** `app-salud-cc`
 
 ---
@@ -11,6 +11,10 @@ Infraestructura de la plataforma de monitoreo de salud en **Microsoft Azure**, d
 ## 1. Arquitectura desplegada
 
 ![Arquitectura Azure](../docs/img/arquitectura-azure.png)
+
+El diagrama muestra el despliegue con APIM (`crear_apim = true`). Sin él, el portal llama directamente a cada servicio.
+
+> **Pendiente:** el diagrama ya muestra a `servicio-ingesta-mediciones` leyendo el Event Hub (`EventHubTrigger`). La infraestructura está lista, pero esa función todavía no está en el código: de momento, lo que envía el simulador se queda en el Event Hub.
 
 
 | Capa | Recurso de Azure | Nombre |

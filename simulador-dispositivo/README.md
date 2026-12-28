@@ -38,6 +38,8 @@ La cadena sale de Terraform: `terraform -chdir=../infrastructure output -raw eve
 | Descenso gradual | SpO₂ baja de 97 % a ~86 % y la FC sube de forma progresiva |
 | Taquicardia | FC 120–150 lpm con SpO₂ normal |
 
+> **Pendiente:** `servicio-ingesta-mediciones` todavía no lee el Event Hub, así que estas mediciones aún no llegan a los pacientes.
+
 El intervalo, el escenario y sus parámetros se pueden cambiar con la simulación en marcha.
 Mensaje enviado: `{"pacienteId","deviceId","spo2","frecuenciaCardiaca","fecha"}`.
 
