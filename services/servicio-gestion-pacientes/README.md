@@ -103,3 +103,15 @@ Se debe usar secrets-host-template.json y generar el propio secrets-host.json, e
 ```docker run -d --name servicio-gestion-pacientes -p 8081:8080 -e FHIR_BASE_URL=https://hapi.fhir.org/baseR4 -e AzureWebJobsSecretStorageType=Files -v "${PWD}\secrets-host.json:/azure-functions-host/Secrets/host.json" servicio-gestion-pacientes```
 
 ---
+
+## Healthcheck (patrón sidecar)
+
+El contenedor `servicio-gestion-pacientes-health` acompaña a este servicio y comprueba que responde, además de `fhir-service`. Con el entorno levantado mediante `docker compose` (desde `services/`):
+
+```powershell
+curl.exe http://localhost:8091/health
+```
+
+También se obtiene a través del servicio con `GET /api/v1/health` (puerto 8081, header `x-functions-key`), que es la ruta que consulta el APIM.
+
+Detalle de los endpoints y uso en Azure: [`health-sidecar/README.md`](../health-sidecar/README.md).

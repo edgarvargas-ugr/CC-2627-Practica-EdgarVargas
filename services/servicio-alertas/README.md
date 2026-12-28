@@ -104,3 +104,15 @@ Una vez ello se levanta el contenedor de la siguiente forma.
   servicio-alertas```
 
 ---
+
+## Healthcheck (patrón sidecar)
+
+El contenedor `servicio-alertas-health` acompaña a este servicio y comprueba que responde, además de `servicio-gestion-pacientes`, la cola y el servidor SMTP. Con el entorno levantado mediante `docker compose` (desde `services/`):
+
+```powershell
+curl.exe http://localhost:8094/health
+```
+
+En Azure se consulta con `GET /api/v1/health` (header `x-functions-key`). Si hay APIM, el ingress del servicio solo admite la IP del APIM; sin APIM se consulta directamente.
+
+Detalle de los endpoints y uso en Azure: [`health-sidecar/README.md`](../health-sidecar/README.md).
