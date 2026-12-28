@@ -10,15 +10,17 @@ public class ServicioAlertas
 {
     private readonly ILogger<ServicioAlertas> _logger;
     private readonly HttpClient _pacientes;
+    private readonly RegistroAlertas _registro;
 
-    public ServicioAlertas(ILogger<ServicioAlertas> logger, IHttpClientFactory factory)
+    public ServicioAlertas(ILogger<ServicioAlertas> logger, IHttpClientFactory factory, RegistroAlertas registro)
     {
         _logger = logger;
         _pacientes = factory.CreateClient("servicioGestionPacientesUrl");
+        _registro = registro;
     }
 
     [Function("EnviarAlerta")]
-    public async Task Alertar([QueueTrigger("alertar")] string mensaje)
+    public async Task Alertar([QueueTrigger("alertar")] string mensaje, FunctionContext contexto)
     {
         using var doc = JsonDocument.Parse(mensaje);
         var m = doc.RootElement;
@@ -87,5 +89,10 @@ public class ServicioAlertas
         await smtp.SendMailAsync(correo);
 
         _logger.LogInformation("Alerta de {Paciente} enviada a {Cantidad} destinatario(s)", paciente, correos.Count);
+
+        // 4) Dejar constancia en la base de datos. Es opcional y nunca lanza: el correo ya salió
+        //    y un reintento de la cola lo enviaría otra vez.
+        var mensajeId = contexto.BindingContext.BindingData.TryGetValue("Id", out var id) ? id?.ToString() : null;
+        await _registro.GuardarAsync(mensajeId ?? contexto.InvocationId, m, correos.Count);
     }
 }

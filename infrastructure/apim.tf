@@ -51,6 +51,11 @@ locals {
       path    = "ingesta"
       url     = "https://${azurerm_container_app.ingesta.ingress[0].fqdn}/api/v1"
     }
+    alertas = {
+      display = "Alertas enviadas"
+      path    = "alertas"
+      url     = "https://${azurerm_container_app.alertas.ingress[0].fqdn}/api/v1"
+    }
   }
 
   operaciones = {
@@ -63,6 +68,7 @@ locals {
     ingesta-manual      = { api = "ingesta", method = "POST", url = "/mediciones/manual", params = [] }
     ingesta-dispositivo = { api = "ingesta", method = "POST", url = "/mediciones/dispositivo", params = [] }
     ingesta-consultar   = { api = "ingesta", method = "GET", url = "/Patient/{id}/mediciones", params = ["id"] }
+    alertas-consultar   = { api = "alertas", method = "GET", url = "/Patient/{id}/alertas", params = ["id"] }
   }
 }
 

@@ -488,7 +488,7 @@ resource "azurerm_container_app" "evaluacion" {
   }
 }
 
-# ---------------- alertas (cola + SMTP; ingress solo para el healthcheck) ----------------
+# ---------------- alertas (cola + SMTP; ingress para la consulta y el healthcheck) ----------------
 resource "azurerm_container_app" "alertas" {
   name                         = "servicio-alertas"
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
@@ -514,7 +514,7 @@ resource "azurerm_container_app" "alertas" {
     ]
   }
 
-  # Clave de las Functions: se envia al consultar /api/v1/health
+  # Clave de las Functions: se envia al consultar /api/v1/health y /api/v1/Patient/{id}/alertas
   secret {
     name  = "host-json"
     value = local.functions_host_secrets
@@ -532,6 +532,11 @@ resource "azurerm_container_app" "alertas" {
   secret {
     name                = "smtp-password"
     key_vault_secret_id = azurerm_key_vault_secret.smtp_password.versionless_id
+    identity            = azurerm_user_assigned_identity.apps.id
+  }
+  secret {
+    name                = "db-password"
+    key_vault_secret_id = azurerm_key_vault_secret.db_password.versionless_id
     identity            = azurerm_user_assigned_identity.apps.id
   }
 
@@ -589,6 +594,29 @@ resource "azurerm_container_app" "alertas" {
         name        = "SMTP_PASSWORD"
         secret_name = "smtp-password"
       }
+
+      # Registro de alertas enviadas. Opcional para el servicio: si la base falla, el correo sale igual.
+      # El sidecar la comprueba en /health, pero no en /health/ready: su caida no saca la app de servicio.
+      env {
+        name  = "ALERTAS_DB_HOST"
+        value = azurerm_postgresql_flexible_server.pg.fqdn
+      }
+      env {
+        name  = "ALERTAS_DB_NAME"
+        value = azurerm_postgresql_flexible_server_database.alertas.name
+      }
+      env {
+        name  = "ALERTAS_DB_USER"
+        value = azurerm_postgresql_flexible_server.pg.administrator_login
+      }
+      env {
+        name        = "ALERTAS_DB_PASSWORD"
+        secret_name = "db-password"
+      }
+      env {
+        name  = "ALERTAS_DB_SSLMODE"
+        value = "Require"
+      }
       env {
         name  = "AzureWebJobsSecretStorageType"
         value = "Files"
@@ -637,6 +665,7 @@ resource "azurerm_container_app" "alertas" {
           "https://${azurerm_container_app.gestion.ingress[0].fqdn}/",
           "tcp://${azurerm_storage_account.st.primary_queue_host}:443",
           "tcp://${var.smtp_host}:${var.smtp_port}",
+          "http://127.0.0.1:8080/api/v1/health/registro", # base de datos de alertas
         ])
       }
     }
@@ -654,14 +683,14 @@ resource "azurerm_container_app" "alertas" {
       }
     }
 
-    # El healthcheck tambien despierta la app (sin esta regla solo la despierta la cola)
+    # Las consultas HTTP tambien despiertan la app (sin esta regla solo la despierta la cola)
     http_scale_rule {
       name                = "http"
       concurrent_requests = "10"
     }
   }
 
-  # Entrada HTTP solo para /api/v1/health (exige x-functions-key).
+  # Entrada HTTP para la consulta de alertas y /api/v1/health (exige x-functions-key).
   # Con APIM se limita a su IP (el resto recibe 403); sin APIM queda abierta para consultarlo directamente.
   ingress {
     external_enabled = true
@@ -676,7 +705,7 @@ resource "azurerm_container_app" "alertas" {
         name             = "solo-apim"
         action           = "Allow"
         ip_address_range = "${azurerm_api_management.apim[0].public_ip_addresses[0]}/32"
-        description      = "Healthcheck agregado del APIM"
+        description      = "Consulta de alertas y healthcheck agregado del APIM"
       }
     }
   }
