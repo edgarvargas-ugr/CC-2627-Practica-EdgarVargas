@@ -88,6 +88,10 @@ Se mantienen algunas variables para indicar si se despliega el APIM (por temas d
 | `CD_INFRA` | `true` / `false` | Si el pipeline aplica cambios de infraestructura (`terraform apply`) o solo despliega contenedores |
 | `CREAR_APIM` | `true` / `false` | Si se crea el API Management (el recurso más costoso) |
 | `APIM_PUBLISHER_NAME` | texto | Nombre del publicador del APIM |
+| `PG_ZONE` | `1` / `2` / `3` (opcional) | Zona de PostgreSQL. Sin ella la elige Azure. Solo cuenta al crear el servidor |
+| `PG_SKU` | `B_Standard_B1ms` (por defecto) / `B_Standard_B2s` | Tamaño de PostgreSQL. `B2s` cuesta unas 4 veces más |
+
+Si el `apply` falla con `RegionalAllocationFailed`, Azure no tiene capacidad para ese tamaño en la región: conviene probar otra `PG_ZONE` y, si ninguna funciona, `PG_SKU = B_Standard_B2s`.
 
 ### Ejecución del pipeline
 

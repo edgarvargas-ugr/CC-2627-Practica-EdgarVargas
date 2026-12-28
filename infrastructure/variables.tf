@@ -112,7 +112,24 @@ variable "apim_sku" {
 variable "pg_zone" {
   type        = string
   default     = null
-  description = "Zona de disponibilidad de PostgreSQL (1, 2 o 3). null deja que Azure elija; cambiala si da CapacityNotAvailable."
+  description = "Zona de disponibilidad de PostgreSQL (1, 2 o 3). null o vacio deja que Azure elija; cambiala si da CapacityNotAvailable o RegionalAllocationFailed."
+
+  validation {
+    condition     = var.pg_zone == null || contains(["", "1", "2", "3"], coalesce(var.pg_zone, "1"))
+    error_message = "La zona de PostgreSQL debe ser 1, 2, 3 o quedar vacia."
+  }
+}
+
+variable "pg_sku" {
+  type        = string
+  default     = "B_Standard_B1ms"
+  description = "Tamano de PostgreSQL. Si la region no tiene capacidad para B_Standard_B1ms, B_Standard_B2s es el siguiente (cuesta unas 4 veces mas)."
+
+  # Solo la gama basica: evita crear por error un servidor de cientos de USD al mes
+  validation {
+    condition     = contains(["B_Standard_B1ms", "B_Standard_B2s"], var.pg_sku)
+    error_message = "pg_sku debe ser B_Standard_B1ms o B_Standard_B2s."
+  }
 }
 
 # --- Portal web y simulador (App Service, plan F1 gratuito) ---
