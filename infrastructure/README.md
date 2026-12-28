@@ -24,7 +24,7 @@ Infraestructura de la plataforma de monitoreo de salud en **Microsoft Azure**, d
 | **Cómputo** | Container Apps Environment (workload profile *Consumption*) | `cae-app-salud` |
 | | Container Apps | `fhir-service`, `servicio-gestion-pacientes`, `servicio-ingesta-mediciones`, `servicio-evaluacion-mediciones`, `servicio-alertas`, `redis` |
 | | API Management (Developer_1) | `apim-app-salud-{sufijo}` |
-| **Persistencia** | PostgreSQL Flexible Server (B_Standard_B1ms, 32 GB) | `pg-app-salud-{sufijo}` (base de datos `hapi`) |
+| **Persistencia** | PostgreSQL Flexible Server (B_Standard_B1ms, 32 GB) | `pg-app-salud-{sufijo}` (bases de datos `hapi` y `alertas`) |
 | | Storage Account (colas `mediciones-ingestadas`, `alertar`) | `stappsalud{sufijo}` |
 | **Mensajería** | Event Hubs Namespace (Basic) + Event Hub | `evh-app-salud-{sufijo}` / `mediciones-dispositivo` |
 | **Seguridad** | Key Vault (RBAC) | `kv-app-salud-{sufijo}` |
@@ -75,7 +75,7 @@ La capa de red separa la aplicación en dos subredes con propósitos distintos y
 | Entrada | 110 | `Allow-AzureLoadBalancer-Probes` | AzureLoadBalancer → snet-apps | 30000-32767 | Sondas de salud del entorno |
 | Entrada | 4096 | `Deny-All-Inbound` | * → * | * | Todo lo demás se bloquea |
 | Salida | 100 | `Allow-Apps-Intra-Subnet-Out` | snet-apps → snet-apps | * | Comunicación entre apps |
-| Salida | 110 | `Allow-Postgres-Out` | snet-apps → snet-postgres | 5432 | `fhir-service` → PostgreSQL |
+| Salida | 110 | `Allow-Postgres-Out` | snet-apps → snet-postgres | 5432 | `fhir-service` y `servicio-alertas` → PostgreSQL |
 | Salida | 120 | `Allow-HTTPS-Out` | snet-apps → Internet | 443 | GHCR / Docker Hub, Entra ID, Key Vault, Storage, APIM |
 | Salida | 130 | `Allow-EventHub-AMQP-Out` | snet-apps → EventHub | 5671-5672 | Trigger de Event Hubs de `servicio-ingesta-mediciones` |
 | Salida | 140 | `Allow-SMTP-Out` | snet-apps → Internet | 587 | `servicio-alertas` → SMTP |
@@ -101,7 +101,7 @@ Antes de este hito PostgreSQL tenía acceso público con la regla de firewall `A
 
 ### 2.4 DNS privado
 
-`fhir-service` se conecta a `pg-app-salud-{sufijo}.postgres.database.azure.com`. Como el servidor ya no tiene IP pública, la zona `app-salud.private.postgres.database.azure.com`, vinculada a `vnet-app-salud`, hace que ese FQDN resuelva a su **IP privada** dentro de la VNet. Fuera de la VNet, el nombre no lleva a ninguna IP alcanzable. Azure exige esta zona para crear un PostgreSQL Flexible Server con acceso privado.
+`fhir-service` y `servicio-alertas` se conectan a `pg-app-salud-{sufijo}.postgres.database.azure.com`. Como el servidor ya no tiene IP pública, la zona `app-salud.private.postgres.database.azure.com`, vinculada a `vnet-app-salud`, hace que ese FQDN resuelva a su **IP privada** dentro de la VNet. Fuera de la VNet, el nombre no lleva a ninguna IP alcanzable. Azure exige esta zona para crear un PostgreSQL Flexible Server con acceso privado.
 
 ---
 
@@ -109,7 +109,7 @@ Antes de este hito PostgreSQL tenía acceso público con la regla de firewall `A
 
 **Cómputo (PaaS para contenedores):** Azure Container Apps sobre el entorno `cae-app-salud`, con perfil *Consumption*. Cada servicio escala de 0 a 1 réplica según su disparador: HTTP para gestión e ingesta, Event Hubs y colas de Storage con KEDA para ingesta, evaluación y alertas. Redis mantiene 1 réplica fija con ingress TCP solo interno. El APIM es la puerta de entrada pública y añade el header `x-functions-key` hacia los servicios.
 
-**Persistencia:** PostgreSQL Flexible Server administrado (`B_Standard_B1ms`, 32 GB, backups de 7 días) para HAPI FHIR, y una Storage Account (LRS) para las colas y el `AzureWebJobsStorage` de las Functions.
+**Persistencia:** PostgreSQL Flexible Server administrado (`B_Standard_B1ms`, 32 GB, backups de 7 días) con dos bases de datos: `hapi` para HAPI FHIR y `alertas` para el registro de alertas enviadas por `servicio-alertas` (opcional: si falla, los correos se siguen enviando), y una Storage Account (LRS) para las colas y el `AzureWebJobsStorage` de las Functions.
 
 ---
 

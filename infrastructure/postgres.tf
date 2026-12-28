@@ -40,5 +40,14 @@ resource "azurerm_postgresql_flexible_server_database" "hapi" {
   server_id = azurerm_postgresql_flexible_server.pg.id
 }
 
+# Alertas enviadas por servicio-alertas: mismo servidor que HAPI, base de datos aparte
+resource "azurerm_postgresql_flexible_server_database" "alertas" {
+  name      = "alertas"
+  server_id = azurerm_postgresql_flexible_server.pg.id
+
+  # Una operacion a la vez sobre el servidor
+  depends_on = [azurerm_postgresql_flexible_server_database.hapi]
+}
+
 # Ya no hay regla de firewall "AllowAllAzureServices": con acceso privado el
 # servidor no tiene endpoint publico y el control lo hace nsg-snet-postgres.

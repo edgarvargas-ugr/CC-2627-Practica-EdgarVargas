@@ -55,7 +55,7 @@ Un destino `http(s)://` está sano si responde con un código menor que 500; un 
 | `servicio-gestion-pacientes` | `fhir-service` |
 | `servicio-ingesta-mediciones` | `fhir-service`, colas y (solo en Azure) Event Hubs |
 | `servicio-evaluacion-mediciones` | `servicio-gestion-pacientes`, Redis y colas |
-| `servicio-alertas` | `servicio-gestion-pacientes`, colas y servidor SMTP |
+| `servicio-alertas` | `servicio-gestion-pacientes`, colas, servidor SMTP y base de datos de alertas (por HTTP, `/api/v1/health/registro`) |
 
 ## 2. Uso en local
 

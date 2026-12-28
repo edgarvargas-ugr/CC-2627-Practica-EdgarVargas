@@ -27,6 +27,23 @@ services:
       retries: 10
     networks: [red-datos]
 
+  # Alertas enviadas. servicio-alertas no depende de ella para arrancar: si está apagada, sigue enviando correos.
+  bd-alertas:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${ALERTAS_DB_NAME:-alertas}
+      POSTGRES_USER: ${ALERTAS_DB_USER:-alertas_user}
+      POSTGRES_PASSWORD: ${ALERTAS_DB_PASSWORD}
+    volumes:
+      - bd-alertas-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [red-datos]
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -134,8 +151,17 @@ services:
       SMTP_PORT: ${SMTP_PORT}
       SMTP_USER: ${SMTP_USER}
       SMTP_PASSWORD: ${SMTP_PASSWORD}
+      ALERTAS_DB_HOST: bd-alertas
+      ALERTAS_DB_PORT: "5432"
+      ALERTAS_DB_NAME: ${ALERTAS_DB_NAME:-alertas}
+      ALERTAS_DB_USER: ${ALERTAS_DB_USER:-alertas_user}
+      ALERTAS_DB_PASSWORD: ${ALERTAS_DB_PASSWORD}
       AzureWebJobsSecretStorageType: Files
+    configs:
+      - source: functions-host-secrets
+        target: /azure-functions-host/Secrets/host.json
     ports:
+      - "${ALERTAS_PORT:-8083}:8080"
       - "127.0.0.1:${ALERTAS_HEALTH_PORT:-8094}:8081" # sidecar
     depends_on:
       - azurite
@@ -187,7 +213,7 @@ services:
         restart: true
     environment:
       SERVICE_NAME: servicio-alertas
-      DEPENDENCY_CHECKS: "http://servicio-gestion-pacientes:8080/;tcp://azurite:10001;tcp://${SMTP_HOST}:${SMTP_PORT}"
+      DEPENDENCY_CHECKS: "http://servicio-gestion-pacientes:8080/;tcp://azurite:10001;tcp://${SMTP_HOST}:${SMTP_PORT};http://127.0.0.1:8080/api/v1/health/registro"
 
 # La clave de las Functions se genera desde el .env (no hace falta un secrets-host.json)
 configs:
@@ -208,5 +234,6 @@ networks:
 
 volumes:
   bd-fhir-data:
+  bd-alertas-data:
   redis-data:
   azurite-data:

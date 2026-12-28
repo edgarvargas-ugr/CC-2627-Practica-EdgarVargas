@@ -70,6 +70,24 @@ jobs:
   pruebas-unitarias:
     name: Pruebas unitarias
     runs-on: ubuntu-latest
+    # Base de datos desechable para las pruebas de servicio-alertas
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: alertas
+          POSTGRES_USER: pruebas
+          POSTGRES_PASSWORD: solo-para-pruebas
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U pruebas -d alertas"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PRUEBAS_DB_HOST: localhost
+      PRUEBAS_DB_PORT: "5432"
+      PRUEBAS_DB_NAME: alertas
+      PRUEBAS_DB_USER: pruebas
+      PRUEBAS_DB_PASSWORD: solo-para-pruebas
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -148,6 +166,11 @@ jobs:
             [ "$codigo" = "200" ] || { echo "FALLO: Observation/$id no se pudo leer desde gestión ($codigo)"; exit 1; }
             echo "OK Observation/$id se lee por id desde gestión ($codigo)"
           done
+
+          # 4) servicio-alertas consulta su base de datos (el paciente aún no tiene alertas)
+          ALERTAS="http://localhost:${ALERTAS_PORT}/api/v1"
+          esperar servicio-alertas "$ALERTAS/Patient/$PACIENTE/alertas"
+          curl -fsS -H "x-functions-key: $FUNCTIONS_MASTER_KEY" "$ALERTAS/Patient/$PACIENTE/alertas" | grep '"cantidad":0'
 
       # Se consulta desde dentro del sidecar porque evaluación no publica puertos.
       # alertas solo se comprueba con /health/ready: /health depende de un SMTP externo.

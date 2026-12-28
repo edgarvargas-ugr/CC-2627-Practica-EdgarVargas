@@ -86,7 +86,7 @@ Asi pues, respecto a las mediciones, tambien a nivel funcional es posible realiz
 |---|---|---|
 | [`servicio-ingesta-mediciones`](services/servicio-ingesta-mediciones) | Recibe mediciones, valida su calidad, las convierte en recursos FHIR para guardarlos y publica un evento | Servidor FHIR |
 | [`servicio-evaluacion-mediciones`](services/servicio-evaluacion-mediciones) | Evalúa cada medición frente a los umbrales y la línea base; calcula estado y tendencia; | Caché (Redis) + FHIR (lectura) + DB (umbrales) |
-| [`servicio-alertas`](services/servicio-alertas) | Revisa el cache a ver si en los ultimos 5 minutos se genero una medición asociada a ese paciente que no cumpliera el umbral, de ser así se dispara el servicio de alertas. Decide a quién avisar y por qué canal | Base de datos de alertas |
+| [`servicio-alertas`](services/servicio-alertas) | Recibe las alertas que publica `servicio-evaluacion-mediciones`, avisa por correo al grupo del paciente, guarda las alertas enviadas y permite consultarlas | Base de datos de alertas |
 | [`servicio-gestion-pacientes`](services/servicio-gestion-pacientes) | Gestiona pacientes, familiares y umbrales | Servidor FHIR + base de datos |
 | [`front-app-web`](frontend) | Aplicación web de seguimiento | App NodeJS |
 | [`fhir-service`](services/fhir-service) | Servidor FHIR que permite la gestión de recursos de interoperar con estandar internacional de datos | Docker FHIR Service |
@@ -114,8 +114,7 @@ Todas las rutas van bajo `/api/v1`. Se muestra una versión sintética de los en
 | | POST | `/Patient/{id}/related` | Asociar un cuidador o contacto |
 | [`servicio-evaluacion-mediciones`](services/servicio-evaluacion-mediciones) | GET | `/Patient/{id}/status` | Estado actual: normal, atención o urgente |
 | | GET | `/Patient/{id}/trend?days=7` | Tendencia frente a la línea base |
-| [`servicio-alertas`](services/servicio-alertas) | GET | `/alerts?patientId=&status=` | Listar alertas |
-| | GET | `/alerts/{id}` | Detalle y motivo de la alerta |
+| [`servicio-alertas`](services/servicio-alertas) | GET | `/Patient/{id}/alertas?desde=&hasta=` | Alertas enviadas por un paciente |
 
 Ejemplo de payload (umbrales personalizados):
 
