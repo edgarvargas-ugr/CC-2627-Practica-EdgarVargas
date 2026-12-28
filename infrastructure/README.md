@@ -24,6 +24,8 @@ Infraestructura de la plataforma de monitoreo de salud en **Microsoft Azure**, d
 | **Cómputo** | Container Apps Environment (workload profile *Consumption*) | `cae-app-salud` |
 | | Container Apps | `fhir-service`, `servicio-gestion-pacientes`, `servicio-ingesta-mediciones`, `servicio-evaluacion-mediciones`, `servicio-alertas`, `redis` |
 | | API Management (Developer_1) | `apim-app-salud-{sufijo}` |
+| | App Service Plan F1 (gratuito, `belgiumcentral`) | `plan-web-app-salud` |
+| | Web Apps: portal y simulador del reloj | `front-app-salud-{sufijo}`, `simulador-app-salud-{sufijo}` |
 | **Persistencia** | PostgreSQL Flexible Server (B_Standard_B1ms, 32 GB) | `pg-app-salud-{sufijo}` (bases de datos `hapi` y `alertas`) |
 | | Storage Account (colas `mediciones-ingestadas`, `alertar`) | `stappsalud{sufijo}` |
 | **Mensajería** | Event Hubs Namespace (Basic) + Event Hub | `evh-app-salud-{sufijo}` / `mediciones-dispositivo` |
@@ -48,6 +50,7 @@ Infraestructura de la plataforma de monitoreo de salud en **Microsoft Azure**, d
 | `keyvault.tf` | Key Vault, identidad administrada, roles RBAC y secretos |
 | `apim.tf` | API Management: APIs, operaciones, política `x-functions-key`, producto y suscripción |
 | `apim-health.tf` | Healthcheck agregado del APIM (`GET /health`), que consulta a los cuatro microservicios |
+| `webapps.tf` | Portal web y simulador en App Service (plan F1), con acceso público |
 | `terraform.tfvars.example` | Plantilla de valores (el `terraform.tfvars` ejemplo de que variables poner) |
 
 ---
@@ -110,6 +113,20 @@ Antes de este hito PostgreSQL tenía acceso público con la regla de firewall `A
 **Cómputo (PaaS para contenedores):** Azure Container Apps sobre el entorno `cae-app-salud`, con perfil *Consumption*. Cada servicio escala de 0 a 1 réplica según su disparador: HTTP para gestión e ingesta, Event Hubs y colas de Storage con KEDA para ingesta, evaluación y alertas. Redis mantiene 1 réplica fija con ingress TCP solo interno. El APIM es la puerta de entrada pública y añade el header `x-functions-key` hacia los servicios.
 
 **Persistencia:** PostgreSQL Flexible Server administrado (`B_Standard_B1ms`, 32 GB, backups de 7 días) con dos bases de datos: `hapi` para HAPI FHIR y `alertas` para el registro de alertas enviadas por `servicio-alertas` (opcional: si falla, los correos se siguen enviando), y una Storage Account (LRS) para las colas y el `AzureWebJobsStorage` de las Functions.
+
+### Portal y simulador (App Service)
+
+El [portal](../frontend/README.md) y el [simulador del reloj](../simulador-dispositivo/README.md) comparten un plan **F1, gratuito**. Terraform crea las Web Apps vacías y el [CD](../.github/workflows/README.md) publica el código.
+
+- **Región:** `belgiumcentral` (variable `web_location`), porque la suscripción no tiene cuota de F1 en `polandcentral`. También la hay en `austriaeast` y `denmarkeast`. Las tres están en la UE.
+- **Acceso: público y sin login.** Cualquiera con la dirección puede ver y editar los pacientes o enviar mediciones, así que **solo se deben usar datos de prueba**.
+- **Destino del portal:** el APIM si `crear_apim = true`; si no, cada servicio directamente.
+- **Claves:** se guardan como configuración de cada Web App (cifrada en reposo), no en el código ni en el navegador.
+- **Límites de F1:** 60 minutos de CPU al día y 165 MB de salida al día. Al superarlos la app se detiene hasta el día siguiente, sin cargo. Sin visitas se duerme y la primera carga es lenta.
+
+```powershell
+terraform output web_urls     # direcciones del portal y del simulador
+```
 
 ---
 

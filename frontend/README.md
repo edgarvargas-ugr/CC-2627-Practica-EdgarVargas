@@ -76,7 +76,7 @@ Datos inventados, con el entorno local del compose.
 | `PORT`, `HOST` | Opcionales. Por defecto `3000` y `127.0.0.1` |
 | `ESPERA_MS` | Opcional. Espera máxima por llamada (90000): en Azure los servicios tardan en despertar |
 
-> **Sin login:** quien pueda abrir el portal puede ver y editar los datos de todos los pacientes. Por eso solo se publica en `127.0.0.1` y no se despliega en Azure.
+> **Sin login:** quien pueda abrir el portal puede ver y editar los datos de todos los pacientes. En local solo se publica en `127.0.0.1`; **en Azure es público, así que solo debe usarse con datos de prueba**.
 
 ### Ejecución
 
@@ -95,6 +95,15 @@ npm start
 ```
 
 Los valores del APIM se obtienen con `terraform -chdir=../infrastructure output -raw apim_gateway_url` y `terraform -chdir=../infrastructure output -raw apim_subscription_key`.
+
+### En Azure
+
+Se publica en una Web App gratuita (App Service F1). Terraform rellena las variables de arriba y el CD publica el código:
+
+1. Ejecutar el CD con `CD_INFRA = true`.
+2. Abrir la dirección que muestra `terraform -chdir=../infrastructure output web_urls`.
+
+Límites, región y acceso: [infraestructura](../infrastructure/README.md#portal-y-simulador-app-service).
 
 ### Pruebas
 

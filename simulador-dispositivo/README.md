@@ -40,6 +40,14 @@ La cadena sale de Terraform: `terraform -chdir=../infrastructure output -raw eve
 
 El intervalo, el escenario y sus parámetros se pueden cambiar con la simulación en marcha.
 Mensaje enviado: `{"pacienteId","deviceId","spo2","frecuenciaCardiaca","fecha"}`.
+
+### En Azure
+
+Se publica en una Web App gratuita (App Service F1), con la cadena del Event Hub ya configurada por Terraform. Es pública y no tiene login; límites en [infraestructura](../infrastructure/README.md#portal-y-simulador-app-service).
+
+- **Hay que dejar la página abierta mientras envía.** Sin visitas, el plan gratuito duerme la app y la simulación se detiene.
+- Hay una sola simulación, compartida por todos los que abran la página: el estado está en memoria. Por eso se ejecuta con un único proceso.
+
 ## 3. Gestión del proyecto
 - **Estrategia de ramas:** `main` protegida; el trabajo se integra mediante *feature branches* (`feature/<servicio>-<descripcion>`) y Pull Requests.
 - **Commits semánticos:** `feat:`, `fix:`, `docs:`, `refactor:`, con ámbito opcional, por ejemplo `feat(ingestion): valida lecturas fuera de rango`.

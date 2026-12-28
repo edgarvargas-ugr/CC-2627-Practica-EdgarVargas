@@ -76,6 +76,69 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  # Paquete .zip de cada Web App, con sus dependencias. Se prueba el mismo .zip que publica el CD.
+  paquetes:
+    name: Paquete ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [front, simulador]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        if: matrix.app == 'front'
+        with:
+          node-version: 22
+      - name: Empaquetar el portal
+        if: matrix.app == 'front'
+        working-directory: frontend
+        run: |
+          npm ci --omit=dev
+          zip -qr "$RUNNER_TEMP/front.zip" server.js package.json src public node_modules
+
+      # Misma version de Python que la Web App (infrastructure/webapps.tf)
+      - uses: actions/setup-python@v5
+        if: matrix.app == 'simulador'
+        with:
+          python-version: "3.12"
+      - name: Empaquetar el simulador
+        if: matrix.app == 'simulador'
+        working-directory: simulador-dispositivo
+        run: |
+          pip install -q --only-binary=:all: --target paquetes -r requirements.txt
+          zip -qr "$RUNNER_TEMP/simulador.zip" app.py templates paquetes
+
+      # Arranca con el mismo comando que usa la Web App
+      - name: Probar el paquete
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/prueba"; cd "$RUNNER_TEMP/prueba"
+          unzip -q "../$APP.zip"
+          if [ "$APP" = front ]; then
+            HOST=0.0.0.0 PORT=8000 APIM_URL=https://apim.invalid APIM_SUBSCRIPTION_KEY=prueba node server.js &
+          else
+            PYTHONPATH="$PWD/paquetes" python -m gunicorn --bind=0.0.0.0:8000 --workers=1 --threads=4 --timeout=120 app:app &
+          fi
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8000/
+          if [ "$APP" = front ]; then
+            curl -fsS http://localhost:8000/api/config | grep '"modo":"apim"'
+          else
+            curl -fsS -H 'Content-Type: application/json' -d '{"cadena":"SOLO-PROBAR","intervalo":1}' http://localhost:8000/api/iniciar
+            sleep 3
+            curl -fsS http://localhost:8000/api/estado | grep -E '"enviados": ?[1-9]'
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: webapp-${{ matrix.app }}
+          path: ${{ runner.temp }}/${{ matrix.app }}.zip
+          if-no-files-found: error
+
   lint-compose:
     name: Linter del docker-compose
     runs-on: ubuntu-latest
@@ -126,7 +189,7 @@ jobs:
   # ------------------------------------------------------ 3. Pruebas de integración
   pruebas-integracion:
     name: Pruebas de integración (docker compose)
-    needs: [calidad, front, lint-compose, pruebas-unitarias]
+    needs: [calidad, front, paquetes, lint-compose, pruebas-unitarias]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:

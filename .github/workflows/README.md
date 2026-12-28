@@ -6,7 +6,7 @@ Este directorio contiene los tres workflows de GitHub Actions del proyecto:
 
 | Workflow | Archivo | Cuándo se ejecuta | Qué hace |
 |---|---|---|---|
-| CI | [`ci.yml`](ci.yml) | Cada push / PR | Pruebas y publicación de las imágenes en GitHub Container Registry (Hito 2) |
+| CI | [`ci.yml`](ci.yml) | Cada push / PR | Pruebas, publicación de las imágenes en GitHub Container Registry (Hito 2) y paquetes `.zip` del portal y del simulador |
 | CD | [`cd.yml`](cd.yml) | Tras el CI exitoso en `main` (o manual) | Auditoría del Reconciler, infraestructura (Terraform) y despliegue de los contenedores |
 | Destruir infraestructura | [`destroy.yml`](destroy.yml) | Solo manual, con confirmación | `terraform destroy` de toda la infraestructura |
 
@@ -24,6 +24,7 @@ Este directorio contiene los tres workflows de GitHub Actions del proyecto:
 | `auditoria` | Patrón Reconciler: `terraform plan -detailed-exitcode` y verificación de residencia UE (ver sección 2 y 4) |
 | `infra` | `terraform apply` (solo si `CD_INFRA = true`) con el estado cifrado de la rama `terraform-state` |
 | `desplegar` | Crea una revisión nueva por servicio con la imagen de GHCR, espera a que esté sana y hace una prueba de humo |
+| `web` | Publica el portal y el simulador en sus Web Apps con los `.zip` que generó el CI |
 | `rollback` | Si falla el despliegue de los contenedores, vuelve a la imagen anterior. La infraestructura **no** se toca |
 | `revertir` | Si falla el `terraform apply` sobre una infraestructura **que ya existía**: vuelve a aplicar el código del último apply correcto. No destruye nada |
 | `destruir` | Si falla el `terraform apply` de una infraestructura **creada desde cero**: `terraform destroy` de lo que llegó a crearse |
@@ -52,6 +53,16 @@ Las imágenes publicadas por el CI (`ghcr.io/<repositorio>/<servicio>:sha-<commi
 - `servicio-alertas`
 
 Se usa la etiqueta `sha-<commit>` (inmutable) y no `latest`, de forma que cada despliegue es trazable al commit que lo generó.
+
+### Portal y simulador: artefactos del CI
+
+El portal (`frontend/`) y el simulador (`simulador-dispositivo/`) se despliegan en Azure App Service como paquetes `.zip`, no como contenedores:
+
+1. El job `paquetes` del CI crea `webapp-front` y `webapp-simulador` **con las dependencias incluidas** y arranca cada `.zip` para probarlo. En un push los guarda como artefactos del run.
+2. El job `web` del CD busca el run del CI del **mismo commit** que las imágenes, descarga los artefactos y los publica. Después comprueba que cada app responde.
+
+- GitHub borra los artefactos a los 90 días. Para desplegar un commit más antiguo hay que volver a ejecutar su CI.
+- Si `web` falla, los servicios ya desplegados no se revierten. Para volver a una versión anterior se lanza el CD a mano con su etiqueta.
 
 ### Estrategia de actualización: reemplazo inmutable + rolling
 
@@ -169,7 +180,7 @@ Se crearon los secretos y las variables correspondientes en GitHub:
 | `SMTP_USER`, `SMTP_PASSWORD` | Envío de correos de alerta |
 | `APIM_PUBLISHER_EMAIL` | Email del publicador del APIM |
 
-Ninguna credencial está en el código ni en `terraform.tfvars` versionado: el pipeline las pasa a Terraform como variables de entorno `TF_VAR_*`, y dentro de Azure se guardan en **Key Vault**, desde donde las leen las Container Apps con su identidad administrada.
+Ninguna credencial está en el código ni en `terraform.tfvars` versionado: el pipeline las pasa a Terraform como variables de entorno `TF_VAR_*`, y dentro de Azure se guardan en **Key Vault**, desde donde las leen las Container Apps con su identidad administrada. Las del portal y el simulador se guardan en la configuración cifrada de cada Web App.
 
 ### Autenticación sin claves (OIDC)
 
@@ -197,11 +208,11 @@ GitHub Actions **no usa ninguna contraseña ni clave de larga duración** para e
 
 ## 4. Gobernanza y Cumplimiento Normativo (RGPD)
 
-La aplicación maneja datos de salud de pacientes, por lo que toda la infraestructura y los datos se ubican en la **Unión Europea**: región **`polandcentral`** (Polonia).
+La aplicación maneja datos de salud de pacientes, por lo que toda la infraestructura y los datos se ubican en la **Unión Europea**: región **`polandcentral`** (Polonia), y **`belgiumcentral`** (Bélgica) para el portal y el simulador.
 
 La residencia en la UE se garantiza en tres puntos:
 
-1. **Selección explícita de la región** en Terraform (`resource_group_location` y `apim_location` = `polandcentral`).
+1. **Selección explícita de la región** en Terraform (`resource_group_location` y `apim_location` = `polandcentral`; `web_location` = `belgiumcentral`).
 2. **Validación en Terraform**: las variables de región tienen un bloque `validation` que solo acepta regiones de la UE. Una región fuera de la UE (por ejemplo `eastus` o `switzerlandnorth`, que es Europa pero **no** UE) hace fallar el `plan` con un error de RGPD.
 
    ```hcl

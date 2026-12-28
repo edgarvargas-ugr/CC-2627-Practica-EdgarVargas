@@ -115,6 +115,24 @@ variable "pg_zone" {
   description = "Zona de disponibilidad de PostgreSQL (1, 2 o 3). null deja que Azure elija; cambiala si da CapacityNotAvailable."
 }
 
+# --- Portal web y simulador (App Service, plan F1 gratuito) ---
+
+variable "web_location" {
+  type        = string
+  default     = "belgiumcentral"
+  description = "Region del portal y del simulador. De las que permite la suscripcion, solo austriaeast, belgiumcentral y denmarkeast tienen cuota del plan F1."
+
+  # RGPD: el portal muestra datos de pacientes, tambien debe estar en la UE
+  validation {
+    condition = contains([
+      "westeurope", "northeurope", "francecentral", "francesouth", "germanywestcentral", "germanynorth",
+      "swedencentral", "swedensouth", "polandcentral", "italynorth", "spaincentral", "austriaeast",
+      "belgiumcentral", "denmarkeast",
+    ], var.web_location)
+    error_message = "RGPD: la region del portal y del simulador debe estar en la Union Europea."
+  }
+}
+
 # --- Red ---
 
 variable "vnet_address_space" {
