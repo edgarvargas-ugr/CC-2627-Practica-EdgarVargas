@@ -258,9 +258,15 @@ jobs:
 
           # 5) El portal lee los mismos datos a través de los servicios y no puede llegar a FHIR
           FRONT="http://localhost:${FRONT_PORT}"
-          curl -fsS "$FRONT/api/Patient/$PACIENTE" | grep -q "$PACIENTE"
-          curl -fsS "$FRONT/api/Patient/$PACIENTE/mediciones" | grep -q '"entry":\[{'
-          curl -fsS "$FRONT/api/Patient/$PACIENTE/alertas" | grep -q '"cantidad":0'
+          portal() { # ruta y texto que debe contener la respuesta
+            cuerpo=$(curl -sS "$FRONT/api/$1") || true
+            case "$cuerpo" in *"$2"*) echo "OK portal /api/$1";; *) echo "FALLO: /api/$1 no contiene $2. Respuesta: $cuerpo"; exit 1;; esac
+          }
+          portal "Patient/$PACIENTE" "$PACIENTE"
+          # Con "hasta" (como hace el portal): HAPI reutiliza 1 minuto el resultado de una búsqueda idéntica,
+          # y la espera de ingesta ya buscó estas mediciones cuando aún no había ninguna.
+          portal "Patient/$PACIENTE/mediciones?hasta=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)" '"entry":[{'
+          portal "Patient/$PACIENTE/alertas" '"cantidad":0'
           if docker compose exec -T front-app-web wget -qO- -T 5 http://fhir-service:8080/fhir/metadata > /dev/null 2>&1; then
             echo "FALLO: el portal puede llegar directamente a fhir-service"; exit 1
           fi
