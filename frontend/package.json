@@ -1,0 +1,15 @@
+{
+  "name": "front-app-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Portal web de seguimiento de pacientes",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}

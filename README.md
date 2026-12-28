@@ -88,7 +88,7 @@ Asi pues, respecto a las mediciones, tambien a nivel funcional es posible realiz
 | [`servicio-evaluacion-mediciones`](services/servicio-evaluacion-mediciones) | Evalúa cada medición frente a los umbrales y la línea base; calcula estado y tendencia; | Caché (Redis) + FHIR (lectura) + DB (umbrales) |
 | [`servicio-alertas`](services/servicio-alertas) | Recibe las alertas que publica `servicio-evaluacion-mediciones`, avisa por correo al grupo del paciente, guarda las alertas enviadas y permite consultarlas | Base de datos de alertas |
 | [`servicio-gestion-pacientes`](services/servicio-gestion-pacientes) | Gestiona pacientes, familiares y umbrales | Servidor FHIR + base de datos |
-| [`front-app-web`](frontend) | Aplicación web de seguimiento | App NodeJS |
+| [`front-app-web`](frontend) | Portal web para gestionar pacientes, cuidadores y médicos, y ver mediciones y alertas. Solo usa los servicios propios o el APIM | Ninguno |
 | [`fhir-service`](services/fhir-service) | Servidor FHIR que permite la gestión de recursos de interoperar con estandar internacional de datos | Docker FHIR Service |
 | `api-gateway` | Gestionar seguridad y centralizar los endpoints expuestos a los usuarios de cada uno de los servicios | API Gateway |
 | [`simulador-dispositivo-medicion`](simulador-dispositivo) | Genera datos sintéticos del reloj (herramienta de pruebas, no es un microservicio) | — |

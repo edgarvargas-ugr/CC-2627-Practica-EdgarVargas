@@ -55,6 +55,27 @@ jobs:
           dotnet build services/${{ matrix.servicio }}/${{ matrix.servicio }}/${{ matrix.servicio }}.csproj
           -c Release -warnaserror -p:WarningsNotAsErrors=CS8602
 
+  front:
+    name: Portal web (linter y pruebas)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hadolint (Dockerfile)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: frontend/Dockerfile
+          failure-threshold: error
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   lint-compose:
     name: Linter del docker-compose
     runs-on: ubuntu-latest
@@ -105,7 +126,7 @@ jobs:
   # ------------------------------------------------------ 3. Pruebas de integración
   pruebas-integracion:
     name: Pruebas de integración (docker compose)
-    needs: [calidad, lint-compose, pruebas-unitarias]
+    needs: [calidad, front, lint-compose, pruebas-unitarias]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -171,6 +192,16 @@ jobs:
           ALERTAS="http://localhost:${ALERTAS_PORT}/api/v1"
           esperar servicio-alertas "$ALERTAS/Patient/$PACIENTE/alertas"
           curl -fsS -H "x-functions-key: $FUNCTIONS_MASTER_KEY" "$ALERTAS/Patient/$PACIENTE/alertas" | grep '"cantidad":0'
+
+          # 5) El portal lee los mismos datos a través de los servicios y no puede llegar a FHIR
+          FRONT="http://localhost:${FRONT_PORT}"
+          curl -fsS "$FRONT/api/Patient/$PACIENTE" | grep -q "$PACIENTE"
+          curl -fsS "$FRONT/api/Patient/$PACIENTE/mediciones" | grep -q '"entry":\[{'
+          curl -fsS "$FRONT/api/Patient/$PACIENTE/alertas" | grep -q '"cantidad":0'
+          if docker compose exec -T front-app-web wget -qO- -T 5 http://fhir-service:8080/fhir/metadata > /dev/null 2>&1; then
+            echo "FALLO: el portal puede llegar directamente a fhir-service"; exit 1
+          fi
+          echo "OK portal"
 
       # Se consulta desde dentro del sidecar porque evaluación no publica puertos.
       # alertas solo se comprueba con /health/ready: /health depende de un SMTP externo.

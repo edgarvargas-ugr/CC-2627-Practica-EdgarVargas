@@ -102,7 +102,7 @@ services:
       - "127.0.0.1:${GESTION_PACIENTES_HEALTH_PORT:-8091}:8081" # sidecar
     depends_on:
       - fhir-service
-    networks: [red-datos, red-publica]
+    networks: [red-datos, red-publica, red-front]
 
   servicio-ingesta-mediciones:
     build: ./servicio-ingesta-mediciones
@@ -120,7 +120,7 @@ services:
     depends_on:
       - fhir-service
       - azurite
-    networks: [red-datos, red-publica]
+    networks: [red-datos, red-publica, red-front]
 
   servicio-evaluacion-mediciones:
     build: ./servicio-evaluacion-mediciones
@@ -131,6 +131,10 @@ services:
       PACIENTES_FUNCTIONS_KEY: ${FUNCTIONS_MASTER_KEY}
       REDIS_CONNECTION: redis:6379
       AzureWebJobsSecretStorageType: Files
+    # Clave para que el portal consulte /api/v1/health
+    configs:
+      - source: functions-host-secrets
+        target: /azure-functions-host/Secrets/host.json
     depends_on:
       redis:
         condition: service_healthy
@@ -138,7 +142,7 @@ services:
         condition: service_started
       servicio-gestion-pacientes:
         condition: service_started
-    networks: [red-datos]
+    networks: [red-datos, red-front]
 
   servicio-alertas:
     build: ./servicio-alertas
@@ -167,7 +171,25 @@ services:
       - azurite
       - servicio-gestion-pacientes
     # red-publica le da salida a internet para el SMTP
-    networks: [red-datos, red-publica]
+    networks: [red-datos, red-publica, red-front]
+
+  # ---------- Portal web ----------
+  # Solo comparte red con los microservicios: no puede llegar a fhir-service ni a las bases de datos.
+  # Con APIM_URL en el .env usa esa única URL; sin ella, llama a cada servicio.
+  front-app-web:
+    build: ../frontend
+    restart: unless-stopped
+    environment:
+      APIM_URL: ${APIM_URL:-}
+      APIM_SUBSCRIPTION_KEY: ${APIM_SUBSCRIPTION_KEY:-}
+      GESTION_URL: http://servicio-gestion-pacientes:8080
+      INGESTA_URL: http://servicio-ingesta-mediciones:8080
+      ALERTAS_URL: http://servicio-alertas:8080
+      EVALUACION_URL: http://servicio-evaluacion-mediciones:8080
+      FUNCTIONS_KEY: ${FUNCTIONS_MASTER_KEY}
+    ports:
+      - "127.0.0.1:${FRONT_PORT:-3000}:3000" # sin login: solo desde este equipo
+    networks: [red-front, red-web]
 
   # ---------- Sidecars de healthcheck ----------
   servicio-gestion-pacientes-health:
@@ -231,6 +253,11 @@ networks:
     internal: true
   # Red con salida a internet y publicación de puertos hacia el equipo.
   red-publica:
+  # Aislada: el portal web y los microservicios, sin fhir-service ni bases de datos.
+  red-front:
+    internal: true
+  # Solo el portal: publica su puerto y le permite llegar al APIM.
+  red-web:
 
 volumes:
   bd-fhir-data:

@@ -29,6 +29,12 @@ El archivo `services/docker-compose.yml` levanta todo el entorno local con un ú
 | `servicio-evaluacion-mediciones` | `services/servicio-evaluacion-mediciones` | C# (Azure Functions, .NET 8) | Evalúa cada medición contra los umbrales y publica una alerta si hay 3 fuera de rango en 3 minutos |
 | `servicio-alertas` | `services/servicio-alertas` | C# (Azure Functions, .NET 8) | Busca el grupo del paciente y envía el correo de alerta a los miembros que tengan email. Guarda las alertas enviadas en `bd-alertas` |
 
+#### Portal web
+
+| Servicio | Carpeta | Lenguaje | Responsabilidad |
+|---|---|---|---|
+| `front-app-web` | [`frontend`](../frontend) | Node.js 22 (Express) | Portal para gestionar pacientes, cuidadores y médicos: http://localhost:3000 |
+
 #### Sidecars de healthcheck
 
 Cada microservicio propio tiene al lado un contenedor `<servicio>-health` que comprueba su estado y el de sus dependencias sin tocar su código. Uso en local y en Azure: [`health-sidecar/README.md`](health-sidecar/README.md).
@@ -73,14 +79,16 @@ services/
 
 1. **Servicios externos con imagen oficial, microservicios con `build`.** Los externos usan `image:` y los propios `build: ./<carpeta>`, de modo que `docker compose up --build` compila las cuatro Azure Functions con los mismos Dockerfile que ya se usaban individualmente.
 2. **Nombres de servicio como direcciones.** Dentro de las redes de Docker los contenedores se resuelven por nombre. Por eso lo que antes era `host.docker.internal:8081` ahora es `http://servicio-gestion-pacientes/api/v1/`, `redis:6379`, `http://fhir-service:8080/fhir` y los endpoints de Azurite apuntan a `azurite:10000-10002`.
-3. **Redes virtuales aisladas.** Hay dos redes:
+3. **Redes virtuales aisladas.** Hay cuatro redes:
 
    | Red | Tipo | Servicios | Para qué |
    |---|---|---|---|
-   | `red-datos` | `internal: true` (sin salida a internet ni acceso desde el equipo) | todos | Comunicación inter-contenedor |
+   | `red-datos` | `internal: true` (sin salida a internet ni acceso desde el equipo) | todos menos el portal | Comunicación inter-contenedor |
    | `red-publica` | bridge normal | `fhir-service`, `azurite`, gestión, ingesta y alertas | Publicar puertos al equipo y dar salida a internet (el SMTP lo necesita) |
+   | `red-front` | `internal: true` | `front-app-web` y los cuatro microservicios | Que el portal llegue a los servicios, pero no a `fhir-service` ni a las bases de datos |
+   | `red-web` | bridge normal | `front-app-web` | Publicar su puerto (solo en `127.0.0.1`) y llegar al APIM |
 
-   `bd-fhir`, `bd-alertas`, `redis` y `servicio-evaluacion-mediciones` solo están en `red-datos`: no se puede llegar a ellos desde fuera.
+   `bd-fhir`, `bd-alertas`, `redis` y `servicio-evaluacion-mediciones` solo están en redes internas: no se puede llegar a ellos desde fuera.
 4. **Volúmenes gestionados por Docker.** `bd-fhir-data`, `bd-alertas-data`, `redis-data` y `azurite-data` conservan los datos aunque se reinicien o se eliminen los contenedores. Solo `docker compose down -v` los borra.
 5. **Orden de arranque.** `bd-fhir` y `redis` tienen `healthcheck` (`pg_isready` y `redis-cli ping`) y los servicios que dependen de ellos esperan con `depends_on: condition: service_healthy`. `fhir-service` no arranca hasta que la base de datos acepta conexiones. `servicio-alertas` no espera a `bd-alertas`: si no está disponible, envía los correos igualmente.
 6. **Clave de las Azure Functions sin archivo.** Antes cada servicio montaba un `secrets-host.json`. Ahora el compose lo genera con `configs: content:` a partir de `FUNCTIONS_MASTER_KEY`, y esa misma variable se envía como `PACIENTES_FUNCTIONS_KEY` a evaluación y alertas. Así hay una única clave y nada que copiar a mano.
@@ -91,13 +99,14 @@ services/
 
 | Variable | Descripción |
 |---|---|
-| `FHIR_PORT`, `GESTION_PACIENTES_PORT`, `INGESTA_PORT`, `ALERTAS_PORT` | Puertos publicados en el equipo (8090, 8081, 8082, 8083) |
+| `FHIR_PORT`, `GESTION_PACIENTES_PORT`, `INGESTA_PORT`, `ALERTAS_PORT`, `FRONT_PORT` | Puertos publicados en el equipo (8090, 8081, 8082, 8083, 3000) |
 | `GESTION_PACIENTES_HEALTH_PORT`, `INGESTA_HEALTH_PORT`, `ALERTAS_HEALTH_PORT` | Puertos de los sidecars (8091, 8092, 8094). Opcionales |
 | `AZURITE_BLOB_PORT`, `AZURITE_QUEUE_PORT`, `AZURITE_TABLE_PORT` | Puertos de Azurite (11000, 11001, 11002) |
 | `HAPI_IMAGE` | Imagen de HAPI FHIR |
 | `FHIR_DB_NAME`, `FHIR_DB_USER`, `FHIR_DB_PASSWORD` | Base de datos de `fhir-service` |
 | `ALERTAS_DB_NAME`, `ALERTAS_DB_USER`, `ALERTAS_DB_PASSWORD` | Base de datos de `servicio-alertas`. Solo la contraseña es obligatoria para que arranque `bd-alertas` |
 | `FUNCTIONS_MASTER_KEY` | Clave enviada en el header `x-functions-key` |
+| `APIM_URL`, `APIM_SUBSCRIPTION_KEY` | Opcionales. Hacen que el portal use el APIM en lugar de los servicios locales |
 | `AZURITE_CONNECTION` | Conexión a Azurite (cuenta pública de desarrollo de Microsoft) |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Correo de `servicio-alertas` (Gmail con contraseña de aplicación) |
 
