@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Hospital">
+  <rect width="64" height="64" rx="12" fill="#0b4f9e"/>
+  <path fill="#fff" d="M20 12h24v12h10v30H37V44H27v10H10V24h10z"/>
+  <path fill="#0b4f9e" d="M29.5 16.500h5v5h5v5h-5v5h-5v-5h-5v-5h5zM15 30h5v5h-5zM15 40h5v5h-5zM44 30h5v5h-5zM44 40h5v5h-5z"/>
+</svg>

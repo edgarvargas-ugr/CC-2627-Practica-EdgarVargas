@@ -156,7 +156,13 @@ async function refrescar() {
   $('rFase').textContent = fase;
   $('rFase').className = 'badge ' + (fase === 'normal' ? 'b-normal' : fase === 'anomalia' ? 'b-anomalia' : 'b-off');
   $('sEnv').textContent = e.enviados; $('sErr').textContent = e.errores; $('sHora').textContent = u ? u.hora : '—';
-  $('log').innerHTML = e.log.map(l => `<div class="${l.nivel === 'alerta' ? 'l-alerta' : l.nivel}">${l.hora}  ${l.texto}</div>`).join('');
+  // textContent: el registro lo ven todos los visitantes y puede incluir texto escrito por otro
+  $('log').replaceChildren(...e.log.map(l => {
+    const fila = document.createElement('div');
+    fila.className = l.nivel === 'alerta' ? 'l-alerta' : l.nivel;
+    fila.textContent = `${l.hora}  ${l.texto}`;
+    return fila;
+  }));
 }
 setInterval(refrescar, 1000); refrescar();
 </script>

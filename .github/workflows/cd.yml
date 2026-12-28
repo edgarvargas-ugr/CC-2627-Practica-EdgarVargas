@@ -18,6 +18,8 @@ name: CD
 #                   de la rama "terraform-state", y sube el estado actualizado (también si falla).
 #   3. desplegar  → reemplazo inmutable: revisión nueva por servicio con la imagen sha-<commit>.
 #                   Azure mantiene la revisión anterior hasta que la nueva pasa sus probes.
+#   3b. web       → portal y simulador: publica en sus Web Apps (App Service) los .zip que generó el CI.
+#                   Si falla, los servicios se quedan desplegados; se arregla y se repite el CD.
 #   4. rollback   → si falló "desplegar": marca el error y devuelve a la imagen anterior los servicios
 #                   que este run cambió. La infraestructura NO se toca.
 #   5. si falló "infra":
@@ -459,6 +461,80 @@ jobs:
           echo "::error::$APP no responde tras el despliegue"
           exit 1
 
+  # ------------------------------------------- 3b. Portal y simulador (App Service)
+  web:
+    name: Publicar ${{ matrix.app }} (Web App)
+    needs: [preparar, auditoria, infra, desplegar]
+    if: always() && needs.desplegar.result == 'success'
+    runs-on: ubuntu-latest
+    environment: produccion
+    permissions:
+      contents: read
+      id-token: write
+      actions: read # descargar los paquetes del run del CI
+    strategy:
+      max-parallel: 1 # comparten el mismo plan gratuito
+      fail-fast: false
+      matrix:
+        app: [front, simulador]
+    env:
+      APP: ${{ matrix.app }}
+      TAG: ${{ needs.preparar.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # El paquete sale del mismo commit que las imágenes
+      - name: Descargar el paquete del CI
+        run: |
+          case "$TAG" in
+            sha-*) ref="${TAG#sha-}" ;;
+            [0-9]*) ref="v$TAG" ;;
+            *) echo "::error::La etiqueta '$TAG' no identifica un commit: usa sha-<commit> o una versión."; exit 1 ;;
+          esac
+          commit=$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)
+          run=$(gh run list --workflow ci.yml --commit "$commit" --event push --status success --limit 1 --json databaseId --jq '.[].databaseId')
+          if [ -z "$run" ] || ! gh run download "$run" --name "webapp-$APP" --dir paquete; then
+            echo "::error::No hay paquete webapp-$APP para $TAG. GitHub los borra a los 90 días: vuelve a ejecutar el CI de ese commit."
+            exit 1
+          fi
+
+      - name: Iniciar sesión en Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      # --track-status espera a que la app arranque
+      - name: Publicar en la Web App
+        id: publicar
+        run: |
+          nombre=$(az webapp list -g "$RESOURCE_GROUP" --query "[?starts_with(name, '$APP-app-salud-')].name | [0]" -o tsv)
+          if [ -z "$nombre" ]; then
+            echo "::error::No existe la Web App de $APP. Créala con terraform apply (CD_INFRA = true)."
+            exit 1
+          fi
+          az webapp deploy -g "$RESOURCE_GROUP" -n "$nombre" --src-path "paquete/$APP.zip" --type zip \
+            --clean true --track-status true --only-show-errors -o none
+          url="https://$(az webapp show -g "$RESOURCE_GROUP" -n "$nombre" --query defaultHostName -o tsv)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "$APP ($TAG): $url" >> "$GITHUB_STEP_SUMMARY"
+
+      # Ruta propia de cada app: la página por defecto de Azure también respondería 200 en "/"
+      - name: Prueba de humo
+        env:
+          URL: ${{ steps.publicar.outputs.url }}
+          RUTA: ${{ matrix.app == 'front' && '/api/config' || '/api/estado' }}
+        run: |
+          for _ in $(seq 1 20); do
+            if curl -fsS -m 30 "$URL$RUTA" | jq -e 'has("modo") or has("ejecutando")' > /dev/null; then
+              echo "OK $URL$RUTA"; exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::$APP no responde en $URL$RUTA tras publicarlo"
+          exit 1
+
   # ------------------------------------ 4. Rollback si falló el despliegue de imágenes
   # La infraestructura está bien; solo se vuelve a la versión anterior de los contenedores.
   rollback:
@@ -676,7 +752,7 @@ jobs:
   # ---------------------------------------------------------------- 6. Resumen
   resumen:
     name: Resumen del despliegue
-    needs: [preparar, auditoria, infra, desplegar, rollback, revertir, destruir]
+    needs: [preparar, auditoria, infra, desplegar, web, rollback, revertir, destruir]
     # No se escribe resumen cuando el run automático se omitió (CD_AUTOMATICO no es 'true')
     if: always() && needs.preparar.result != 'skipped'
     runs-on: ubuntu-latest
@@ -689,6 +765,7 @@ jobs:
           AUDITORIA: ${{ needs.auditoria.result }}
           INFRA: ${{ needs.infra.result }}
           DESPLEGAR: ${{ needs.desplegar.result }}
+          WEB: ${{ needs.web.result }}
           ROLLBACK: ${{ needs.rollback.result }}
           REVERTIR: ${{ needs.revertir.result }}
           DESTRUIR: ${{ needs.destruir.result }}
@@ -703,6 +780,7 @@ jobs:
             echo "| Auditoría del Reconciler y RGPD | $AUDITORIA |"
             echo "| Infraestructura (terraform apply) | $INFRA |"
             echo "| Desplegar | $DESPLEGAR |"
+            echo "| Portal y simulador (Web Apps) | $WEB |"
             echo "| Rollback de imágenes | $ROLLBACK |"
             echo "| Revertir infraestructura | $REVERTIR |"
             echo "| Destroy | $DESTRUIR |"
