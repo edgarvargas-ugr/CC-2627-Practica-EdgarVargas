@@ -120,6 +120,12 @@ variable "pg_zone" {
   }
 }
 
+variable "pg_en_contenedor" {
+  type        = bool
+  default     = false
+  description = "true: PostgreSQL en un contenedor sin disco persistente (solo demos), si Azure no tiene capacidad para el servidor gestionado."
+}
+
 variable "pg_sku" {
   type        = string
   default     = "B_Standard_B1ms"

@@ -1,4 +1,7 @@
+# Opcion A (por defecto): servidor gestionado. Con var.pg_en_contenedor = true se usa la opcion B (postgres-contenedor.tf)
 resource "azurerm_postgresql_flexible_server" "pg" {
+  count = var.pg_en_contenedor ? 0 : 1
+
   name                         = "pg-app-salud-${random_id.sufijo.hex}" # nombre único global
   resource_group_name          = azurerm_resource_group.app-salud-cc.name
   location                     = azurerm_resource_group.app-salud-cc.location
@@ -7,7 +10,7 @@ resource "azurerm_postgresql_flexible_server" "pg" {
   storage_mb                   = 32768 # 32 GB, el mínimo
   backup_retention_days        = 7
   geo_redundant_backup_enabled = false
-  administrator_login          = "hapiadmin"
+  administrator_login          = local.pg_usuario
   administrator_password       = var.db_password
   zone                         = var.pg_zone == "" ? null : var.pg_zone
 
@@ -36,14 +39,18 @@ resource "azurerm_postgresql_flexible_server" "pg" {
 resource "random_id" "sufijo" { byte_length = 3 }
 
 resource "azurerm_postgresql_flexible_server_database" "hapi" {
+  count = var.pg_en_contenedor ? 0 : 1
+
   name      = "hapi"
-  server_id = azurerm_postgresql_flexible_server.pg.id
+  server_id = azurerm_postgresql_flexible_server.pg[0].id
 }
 
 # Alertas enviadas por servicio-alertas: mismo servidor que HAPI, base de datos aparte
 resource "azurerm_postgresql_flexible_server_database" "alertas" {
+  count = var.pg_en_contenedor ? 0 : 1
+
   name      = "alertas"
-  server_id = azurerm_postgresql_flexible_server.pg.id
+  server_id = azurerm_postgresql_flexible_server.pg[0].id
 
   # Una operacion a la vez sobre el servidor
   depends_on = [azurerm_postgresql_flexible_server_database.hapi]

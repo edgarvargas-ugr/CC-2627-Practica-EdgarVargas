@@ -59,5 +59,5 @@ output "subnet_postgres_id" {
 }
 
 output "postgres_fqdn" {
-  value = azurerm_postgresql_flexible_server.pg.fqdn
+  value = local.pg_host
 }

@@ -49,6 +49,7 @@ El diagrama muestra el despliegue con APIM (`crear_apim = true`). Sin él, el po
 | `servicios.tf` | Los cuatro microservicios (Azure Functions en contenedor), cada uno con su [sidecar de healthcheck](../services/health-sidecar/README.md) |
 | `redis.tf` | Redis como Container App con ingress TCP interno |
 | `postgres.tf` | **Capa de persistencia**: PostgreSQL Flexible Server con acceso privado |
+| `postgres-contenedor.tf` | Alternativa para demos (`pg_en_contenedor = true`): PostgreSQL como Container App, sin disco persistente. Se usa cuando la región no tiene capacidad para el servidor gestionado |
 | `storage.tf` | Storage Account y colas |
 | `eventhub.tf` | Event Hubs y reglas de autorización (envío / escucha) |
 | `keyvault.tf` | Key Vault, identidad administrada, roles RBAC y secretos |

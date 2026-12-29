@@ -91,8 +91,9 @@ Se mantienen algunas variables para indicar si se despliega el APIM (por temas d
 | `AZURE_LOCATION` | `polandcentral` (por defecto) / `belgiumcentral` / `austriaeast` | Región de la infraestructura, incluido el APIM. Las Web Apps van aparte (`web_location`) |
 | `PG_ZONE` | `1` / `2` / `3` (opcional) | Zona de PostgreSQL. Sin ella la elige Azure. Solo cuenta al crear el servidor |
 | `PG_SKU` | `B_Standard_B1ms` (por defecto) / `B_Standard_B2s` | Tamaño de PostgreSQL. `B2s` cuesta unas 4 veces más |
+| `PG_EN_CONTENEDOR` | `false` (por defecto) / `true` | `true` ejecuta PostgreSQL en un contenedor en vez del servidor gestionado. Solo para demos: **los datos se pierden si el contenedor se reinicia** |
 
-Si el `apply` falla con `RegionalAllocationFailed`, Azure no tiene capacidad para ese tamaño en la región: conviene probar otra `PG_ZONE` y, si ninguna funciona, otra región con `AZURE_LOCATION` o el tamaño `PG_SKU = B_Standard_B2s`.
+Si el `apply` falla con `RegionalAllocationFailed`, Azure no tiene capacidad para ese tamaño en la región: conviene probar otra `PG_ZONE` y, si ninguna funciona, otra región con `AZURE_LOCATION` o el tamaño `PG_SKU = B_Standard_B2s`. Si nada funciona, `PG_EN_CONTENEDOR = true` evita depender de esa capacidad. Cambiar esta variable con datos ya guardados los borra, porque no se migran de un sitio al otro.
 
 > **Atención:** `AZURE_LOCATION` se elige antes de crear la infraestructura. Si se cambia con ella ya creada, Terraform la borra y la vuelve a crear en la otra región, y se pierden los datos.
 

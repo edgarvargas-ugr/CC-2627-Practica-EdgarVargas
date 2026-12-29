@@ -599,15 +599,15 @@ resource "azurerm_container_app" "alertas" {
       # El sidecar la comprueba en /health, pero no en /health/ready: su caida no saca la app de servicio.
       env {
         name  = "ALERTAS_DB_HOST"
-        value = azurerm_postgresql_flexible_server.pg.fqdn
+        value = local.pg_host
       }
       env {
         name  = "ALERTAS_DB_NAME"
-        value = azurerm_postgresql_flexible_server_database.alertas.name
+        value = "alertas"
       }
       env {
         name  = "ALERTAS_DB_USER"
-        value = azurerm_postgresql_flexible_server.pg.administrator_login
+        value = local.pg_usuario
       }
       env {
         name        = "ALERTAS_DB_PASSWORD"
@@ -615,7 +615,7 @@ resource "azurerm_container_app" "alertas" {
       }
       env {
         name  = "ALERTAS_DB_SSLMODE"
-        value = "Require"
+        value = title(local.pg_ssl)
       }
       env {
         name  = "AzureWebJobsSecretStorageType"

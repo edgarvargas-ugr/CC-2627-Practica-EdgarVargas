@@ -30,7 +30,8 @@ name: CD
 # Variables del repositorio (Settings → Secrets and variables → Actions → Variables):
 #   CD_AUTOMATICO (true/false), CD_INFRA (true/false), CREAR_APIM (true/false), APIM_PUBLISHER_NAME,
 #   AZURE_LOCATION (región de toda la infraestructura; por defecto polandcentral. Cambiarla con todo creado lo RECREA),
-#   PG_ZONE (1, 2 o 3) y PG_SKU (B_Standard_B1ms o B_Standard_B2s): opcionales, por si Azure no tiene capacidad
+#   PG_ZONE (1, 2 o 3) y PG_SKU (B_Standard_B1ms o B_Standard_B2s): opcionales, por si Azure no tiene capacidad,
+#   PG_EN_CONTENEDOR (true/false): PostgreSQL en un contenedor sin disco persistente, solo para demos
 # Secretos del repositorio:
 #   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, TF_STATE_PASSPHRASE,
 #   DB_PASSWORD, FUNCTIONS_MASTER_KEY, SMTP_USER, SMTP_PASSWORD, APIM_PUBLISHER_EMAIL
@@ -163,6 +164,7 @@ jobs:
       TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
+      TF_VAR_pg_en_contenedor: ${{ vars.PG_EN_CONTENEDOR || 'false' }}
     defaults:
       run:
         working-directory: infrastructure
@@ -313,6 +315,7 @@ jobs:
       TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
+      TF_VAR_pg_en_contenedor: ${{ vars.PG_EN_CONTENEDOR || 'false' }}
       # Solo se usa al CREAR las apps; si ya existen, la imagen la cambia el paso "desplegar"
       TF_VAR_image_tag: ${{ needs.preparar.outputs.tag }}
     defaults:
@@ -620,6 +623,7 @@ jobs:
       TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
+      TF_VAR_pg_en_contenedor: ${{ vars.PG_EN_CONTENEDOR || 'false' }}
     defaults:
       run:
         working-directory: infrastructure
@@ -722,6 +726,7 @@ jobs:
       TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
+      TF_VAR_pg_en_contenedor: ${{ vars.PG_EN_CONTENEDOR || 'false' }}
     defaults:
       run:
         working-directory: infrastructure

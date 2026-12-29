@@ -77,11 +77,11 @@ resource "azurerm_container_app" "hapi" {
 
       env {
         name  = "SPRING_DATASOURCE_URL"
-        value = "jdbc:postgresql://${azurerm_postgresql_flexible_server.pg.fqdn}:5432/hapi?sslmode=require"
+        value = "jdbc:postgresql://${local.pg_host}:5432/hapi?sslmode=${local.pg_ssl}"
       }
       env {
         name  = "SPRING_DATASOURCE_USERNAME"
-        value = "hapiadmin"
+        value = local.pg_usuario
       }
       env {
         name        = "SPRING_DATASOURCE_PASSWORD"
