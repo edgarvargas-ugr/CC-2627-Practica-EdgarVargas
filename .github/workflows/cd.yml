@@ -29,6 +29,7 @@ name: CD
 #
 # Variables del repositorio (Settings → Secrets and variables → Actions → Variables):
 #   CD_AUTOMATICO (true/false), CD_INFRA (true/false), CREAR_APIM (true/false), APIM_PUBLISHER_NAME,
+#   AZURE_LOCATION (región de toda la infraestructura; por defecto polandcentral. Cambiarla con todo creado lo RECREA),
 #   PG_ZONE (1, 2 o 3) y PG_SKU (B_Standard_B1ms o B_Standard_B2s): opcionales, por si Azure no tiene capacidad
 # Secretos del repositorio:
 #   AZURE_CLIENT_ID, AZURE_TENANT_ID, AZURE_SUBSCRIPTION_ID, TF_STATE_PASSPHRASE,
@@ -158,6 +159,8 @@ jobs:
       TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
       TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
       TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+      TF_VAR_resource_group_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
+      TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
     defaults:
@@ -306,6 +309,8 @@ jobs:
       TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
       TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
       TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+      TF_VAR_resource_group_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
+      TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
       # Solo se usa al CREAR las apps; si ya existen, la imagen la cambia el paso "desplegar"
@@ -611,6 +616,8 @@ jobs:
       TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
       TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
       TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+      TF_VAR_resource_group_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
+      TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
     defaults:
@@ -711,6 +718,8 @@ jobs:
       TF_VAR_apim_publisher_email: ${{ secrets.APIM_PUBLISHER_EMAIL }}
       TF_VAR_apim_publisher_name: ${{ vars.APIM_PUBLISHER_NAME }}
       TF_VAR_crear_apim: ${{ vars.CREAR_APIM || 'true' }}
+      TF_VAR_resource_group_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
+      TF_VAR_apim_location: ${{ vars.AZURE_LOCATION || 'polandcentral' }}
       TF_VAR_pg_zone: ${{ vars.PG_ZONE }}
       TF_VAR_pg_sku: ${{ vars.PG_SKU || 'B_Standard_B1ms' }}
     defaults:
